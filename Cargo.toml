@@ -1,0 +1,6 @@
+[package]
+name = "fleetr-schema"
+version = "0.0.0"
+edition = "2021"
+description = "KCL schema generation from the Rust resource types."
+publish = false
