@@ -76,6 +76,7 @@ schema Container:
 schema PodSpec:
     containers: [Container]
     nodeName?: str
+    nodeSelector?: {str:str}
 
 type PodPhase = "Pending" | "Running" | "Succeeded" | "Failed"
 
