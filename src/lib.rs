@@ -274,7 +274,7 @@ mod tests {
         assert!(omittable::<DeploymentSpec>().is_empty());
         assert_eq!(
             omittable::<PodSpec>(),
-            BTreeSet::from(["nodeName".to_string()])
+            BTreeSet::from(["nodeName".to_string(), "nodeSelector".to_string()])
         );
     }
 
