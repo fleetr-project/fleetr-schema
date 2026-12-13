@@ -220,6 +220,9 @@ pod = Pod {{
     eval(&probe_pod("tcp = ProbeTcp {port = 80}")).expect("baseline Probe must evaluate");
     eval(&probe_pod("tcp = ProbeTcp {port = 1}")).expect("tcp port 1 is valid");
     eval(&probe_pod("http = ProbeHttp {path = \"/\", port = 1}")).expect("http port 1 is valid");
+    eval(&probe_pod("exec = ProbeExec {command = [\"x\"]}")).expect("non-empty exec is valid");
+    eval(r#"pod = Pod {metadata = ObjectMeta {name = "p"}, spec = PodSpec {containers = [Container {name = "c", image = "i"}]}}"#)
+        .expect("one container is valid");
 
     let invalid: Vec<(&str, String)> = vec![
         (
@@ -262,6 +265,23 @@ pod = Pod {{
             probe_pod("tcp = ProbeTcp {port = 80}, exec = ProbeExec {command = [\"x\"]}"),
         ),
         ("probe with no variant", probe_pod("")),
+        (
+            "exec with empty command",
+            probe_pod("exec = ProbeExec {command = []}"),
+        ),
+        (
+            "pod with no containers",
+            r#"pod = Pod {metadata = ObjectMeta {name = "p"}, spec = PodSpec {containers = []}}"#
+                .to_string(),
+        ),
+        (
+            "deployment template with no containers",
+            patch(
+                MINIMAL,
+                "containers = [Container {name = \"app\", image = \"oci:/var/lib/fleetr/app\"}]",
+                "containers = []",
+            ),
+        ),
         (
             "missing spec",
             patch(

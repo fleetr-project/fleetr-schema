@@ -187,7 +187,13 @@ const FIELD_CHECKS: [(&str, &str, &str); 2] = [
 ];
 
 /// Extra checks that fleetr-api validation enforces and no field type expresses.
-const EXTRA_CHECKS: [(&str, &str); 1] = [("ProbeHttp", "path.startswith(\"/\")")];
+/// fleetr-api rejects an empty exec command (`validate_probe`) and an empty container list
+/// (`validate_pod_spec`) with `Reason::Empty`.
+const EXTRA_CHECKS: [(&str, &str); 3] = [
+    ("ProbeHttp", "path.startswith(\"/\")"),
+    ("ProbeExec", "len(command) > 0"),
+    ("PodSpec", "len(containers) > 0"),
+];
 
 fn render_struct(
     out: &mut String,
@@ -311,6 +317,8 @@ mod tests {
             "    readiness?: Probe\n",
             "schema ProbeTcp:\n    port: int\n\n    check:\n        1 <= port <= 65535\n",
             "schema ProbeHttp:\n    path: str\n    port: int\n\n    check:\n        1 <= port <= 65535\n        path.startswith(\"/\")\n",
+            "schema ProbeExec:\n    command: [str]\n\n    check:\n        len(command) > 0\n",
+            "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n\n    check:\n        len(containers) > 0\n",
             "    tcp?: ProbeTcp\n    http?: ProbeHttp\n    exec?: ProbeExec\n",
             "        cpuMillis >= 0\n",
             "        resourceVersion >= 0 if resourceVersion\n",
