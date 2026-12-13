@@ -42,7 +42,7 @@ node = Node {
         dependsOn = [DependsOn {kind = "Deployment", name = "db", condition = "Ready"}]
     }
     spec = NodeSpec {
-        capacity = Resources {cpuMillis = 4000, memoryBytes = 8589934592}
+        capacity = Resources {cpuMillis = 0, memoryBytes = 0}
         unschedulable = True
     }
     status = NodeStatus {ready = True}
@@ -149,6 +149,29 @@ fn kcl_round_trip() {
     assert_eq!(d.spec.replicas, 1);
     assert!(d.metadata.labels.is_empty() && d.spec.template.spec.node_name.is_none());
 
+    // Valid with a partly set status: each optional range check sees an omitted sibling.
+    for (status, replicas, ready) in [("replicas = 0", 0, 0), ("readyReplicas = 2", 0, 2)] {
+        let m = patch(
+            MINIMAL,
+            "    spec = DeploymentSpec {",
+            &format!("    status = DeploymentStatus {{{status}}}\n    spec = DeploymentSpec {{"),
+        );
+        let v = eval(&m).unwrap_or_else(|e| panic!("partial status {status:?} must evaluate: {e}"));
+        let d: Deployment = serde_json::from_value(object(&v, "deploy", "Deployment")).unwrap();
+        d.validate().unwrap();
+        assert_eq!(
+            (d.status.replicas, d.status.ready_replicas),
+            (replicas, ready)
+        );
+    }
+    let with_status = |status: &str| {
+        patch(
+            MINIMAL,
+            "    spec = DeploymentSpec {",
+            &format!("    status = DeploymentStatus {{{status}}}\n    spec = DeploymentSpec {{"),
+        )
+    };
+
     // Invalid: each must fail evaluation.
     let node_min = r#"
 node = Node {
@@ -220,6 +243,11 @@ pod = Pod {{
         (
             "unknown attribute",
             patch(node_min, "node = Node {", "node = Node {\n    bogus = 1"),
+        ),
+        ("negative replicas", with_status("replicas = -1")),
+        (
+            "unknown pod phase",
+            patch(FULL, "phase = \"Running\"", "phase = \"Bogus\""),
         ),
         (
             "negative readyReplicas",
