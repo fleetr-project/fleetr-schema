@@ -1,0 +1,232 @@
+//! Evaluates manifests against the checked-in `fleetr.k` with the embedded KCL
+//! evaluator, so a generator bug that still emits syntactically valid KCL
+//! (a broken exactly-one check, a lost guard, a missing `?`) fails here.
+
+use fleetr_api::types::{Deployment, Node, Pod};
+use kcl_lang::{ExecProgramArgs, API};
+use serde_json::Value;
+
+const SCHEMA: &str = include_str!("../fleetr.k");
+
+/// Evaluate `manifest` after the schema; `Ok` is the JSON object of top-level values.
+fn eval(manifest: &str) -> Result<Value, String> {
+    let args = ExecProgramArgs {
+        k_filename_list: vec!["manifest.k".to_string()],
+        k_code_list: vec![format!("{SCHEMA}\n{manifest}")],
+        disable_none: true,
+        ..Default::default()
+    };
+    let r = API::default()
+        .exec_program(&args)
+        .map_err(|e| format!("{e:#}"))?;
+    if !r.err_message.is_empty() {
+        return Err(r.err_message);
+    }
+    serde_json::from_str(&r.json_result).map_err(|e| e.to_string())
+}
+
+/// Take the object bound to `name`, check its `kind`, and drop it as the API types have none.
+fn object(all: &Value, name: &str, kind: &str) -> Value {
+    let mut v = all[name].clone();
+    assert_eq!(v["kind"], kind, "{name} must carry kind {kind}: {all}");
+    v.as_object_mut().unwrap().remove("kind");
+    v
+}
+
+const FULL: &str = r#"
+node = Node {
+    metadata = ObjectMeta {
+        name = "node-1"
+        labels = {zone = "a"}
+        resourceVersion = 7
+        dependsOn = [DependsOn {kind = "Deployment", name = "db", condition = "Ready"}]
+    }
+    spec = NodeSpec {
+        capacity = Resources {cpuMillis = 4000, memoryBytes = 8589934592}
+        unschedulable = True
+    }
+    status = NodeStatus {ready = True}
+}
+
+pod = Pod {
+    metadata = ObjectMeta {name = "web-1", labels = {app = "web"}, resourceVersion = 0}
+    spec = PodSpec {
+        containers = [
+            Container {
+                name = "tcp"
+                image = "oci:/var/lib/fleetr/app"
+                command = ["/app", "--serve"]
+                env = {MODE = "prod"}
+                resources = Resources {cpuMillis = 100, memoryBytes = 1048576}
+                readiness = Probe {tcp = ProbeTcp {port = 8080}}
+                liveness = Probe {tcp = ProbeTcp {port = 65535}}
+            }
+            Container {
+                name = "http"
+                image = "oci:/var/lib/fleetr/app"
+                readiness = Probe {http = ProbeHttp {path = "/ready", port = 1}}
+                liveness = Probe {http = ProbeHttp {path = "/live", port = 8081}}
+            }
+            Container {
+                name = "exec"
+                image = "oci:/var/lib/fleetr/app"
+                readiness = Probe {exec = ProbeExec {command = ["/bin/check", "-q"]}}
+                liveness = Probe {exec = ProbeExec {command = ["/bin/live"]}}
+            }
+        ]
+        nodeName = "node-1"
+        nodeSelector = {zone = "a"}
+    }
+    status = PodStatus {phase = "Running", ready = True}
+}
+
+deploy = Deployment {
+    metadata = ObjectMeta {name = "web", labels = {tier = "front"}, resourceVersion = 3}
+    spec = DeploymentSpec {
+        replicas = 2
+        selector = {app = "web"}
+        template = PodTemplate {
+            labels = {app = "web"}
+            spec = PodSpec {
+                containers = [Container {name = "app", image = "oci:/var/lib/fleetr/app"}]
+                nodeSelector = {zone = "a"}
+            }
+        }
+    }
+    status = DeploymentStatus {replicas = 2, readyReplicas = 1}
+}
+"#;
+
+/// Only required attributes.
+const MINIMAL: &str = r#"
+deploy = Deployment {
+    metadata = ObjectMeta {name = "web"}
+    spec = DeploymentSpec {
+        replicas = 1
+        selector = {app = "web"}
+        template = PodTemplate {
+            labels = {app = "web"}
+            spec = PodSpec {
+                containers = [Container {name = "app", image = "oci:/var/lib/fleetr/app"}]
+            }
+        }
+    }
+}
+"#;
+
+/// Replace `from` with `to` in `src`, asserting the text was there.
+fn patch(src: &str, from: &str, to: &str) -> String {
+    assert!(src.contains(from), "test bug: {from:?} not in manifest");
+    src.replacen(from, to, 1)
+}
+
+#[test]
+fn kcl_round_trip() {
+    // Valid: every optional attribute, every Probe variant.
+    let all = eval(FULL).unwrap_or_else(|e| panic!("FULL manifest must evaluate: {e}"));
+    let node: Node = serde_json::from_value(object(&all, "node", "Node")).unwrap();
+    let pod: Pod = serde_json::from_value(object(&all, "pod", "Pod")).unwrap();
+    let deploy: Deployment = serde_json::from_value(object(&all, "deploy", "Deployment")).unwrap();
+    node.validate().unwrap();
+    pod.validate().unwrap();
+    deploy.validate().unwrap();
+    // The values survive evaluation, not just parsing.
+    assert_eq!(node.metadata.resource_version, 7);
+    assert_eq!(node.metadata.depends_on.len(), 1);
+    assert!(node.spec.unschedulable);
+    assert_eq!(pod.spec.containers.len(), 3);
+    assert!(pod
+        .spec
+        .containers
+        .iter()
+        .all(|c| c.readiness.is_some() && c.liveness.is_some()));
+    assert_eq!(deploy.status.ready_replicas, 1);
+
+    // Valid with omissions: required attributes only.
+    let min = eval(MINIMAL).unwrap_or_else(|e| panic!("MINIMAL manifest must evaluate: {e}"));
+    let d: Deployment = serde_json::from_value(object(&min, "deploy", "Deployment")).unwrap();
+    d.validate().unwrap();
+    assert_eq!(d.spec.replicas, 1);
+    assert!(d.metadata.labels.is_empty() && d.spec.template.spec.node_name.is_none());
+
+    // Invalid: each must fail evaluation.
+    let node_min = r#"
+node = Node {
+    metadata = ObjectMeta {name = "n"}
+    spec = NodeSpec {capacity = Resources {cpuMillis = 1, memoryBytes = 1}}
+}
+"#;
+    eval(node_min).expect("baseline Node must evaluate");
+    let probe_pod = |probe: &str| {
+        format!(
+            r#"
+pod = Pod {{
+    metadata = ObjectMeta {{name = "p"}}
+    spec = PodSpec {{containers = [Container {{name = "c", image = "i", readiness = Probe {{{probe}}}}}]}}
+}}
+"#
+        )
+    };
+    eval(&probe_pod("tcp = ProbeTcp {port = 80}")).expect("baseline Probe must evaluate");
+
+    let invalid: Vec<(&str, String)> = vec![
+        (
+            "str for int",
+            patch(MINIMAL, "replicas = 1", "replicas = \"1\""),
+        ),
+        (
+            "negative cpuMillis",
+            patch(node_min, "cpuMillis = 1", "cpuMillis = -1"),
+        ),
+        (
+            "negative memoryBytes",
+            patch(node_min, "memoryBytes = 1", "memoryBytes = -1"),
+        ),
+        (
+            "negative resourceVersion",
+            patch(
+                MINIMAL,
+                "ObjectMeta {name = \"web\"}",
+                "ObjectMeta {name = \"web\", resourceVersion = -1}",
+            ),
+        ),
+        ("port 70000", probe_pod("tcp = ProbeTcp {port = 70000}")),
+        ("negative port", probe_pod("tcp = ProbeTcp {port = -1}")),
+        (
+            "http port 70000",
+            probe_pod("http = ProbeHttp {path = \"/\", port = 70000}"),
+        ),
+        (
+            "probe with two variants",
+            probe_pod("tcp = ProbeTcp {port = 80}, exec = ProbeExec {command = [\"x\"]}"),
+        ),
+        ("probe with no variant", probe_pod("")),
+        (
+            "missing spec",
+            patch(
+                node_min,
+                "    spec = NodeSpec {capacity = Resources {cpuMillis = 1, memoryBytes = 1}}\n",
+                "",
+            ),
+        ),
+        (
+            "kind Service on a Node",
+            patch(
+                node_min,
+                "node = Node {",
+                "node = Node {\n    kind = \"Service\"",
+            ),
+        ),
+        (
+            "unknown attribute",
+            patch(node_min, "node = Node {", "node = Node {\n    bogus = 1"),
+        ),
+        (
+            "negative readyReplicas",
+            patch(FULL, "readyReplicas = 1", "readyReplicas = -1"),
+        ),
+    ];
+    for (what, manifest) in &invalid {
+        assert!(eval(manifest).is_err(), "{what}: must fail KCL evaluation");
+    }
+}
