@@ -180,6 +180,15 @@ fn ident(name: &str) -> String {
     }
 }
 
+/// Per-field range checks that replace the generic mapping: fleetr-api rejects port 0.
+const FIELD_CHECKS: [(&str, &str, &str); 2] = [
+    ("ProbeTcp", "port", "1 <= {} <= 65535"),
+    ("ProbeHttp", "port", "1 <= {} <= 65535"),
+];
+
+/// Extra checks that fleetr-api validation enforces and no field type expresses.
+const EXTRA_CHECKS: [(&str, &str); 1] = [("ProbeHttp", "path.startswith(\"/\")")];
+
 fn render_struct(
     out: &mut String,
     name: &str,
@@ -197,7 +206,13 @@ fn render_struct(
             Format::Option(inner) => (&**inner, true),
             other => (other, optional.contains(&f.name)),
         };
-        let (ty, range) = kcl_type(inner);
+        let (ty, mut range) = kcl_type(inner);
+        if let Some((_, _, r)) = FIELD_CHECKS
+            .iter()
+            .find(|(s, field, _)| *s == name && *field == f.name)
+        {
+            range = Some(r);
+        }
         let id = ident(&f.name);
         writeln!(out, "    {id}{}: {ty}", if opt { "?" } else { "" }).unwrap();
         if let Some(r) = range {
@@ -206,6 +221,12 @@ fn render_struct(
             checks.push(if opt { format!("{c} if {id}") } else { c });
         }
     }
+    checks.extend(
+        EXTRA_CHECKS
+            .iter()
+            .filter(|(s, _)| *s == name)
+            .map(|(_, c)| c.to_string()),
+    );
     if !checks.is_empty() {
         writeln!(out, "\n    check:").unwrap();
         for c in checks {
@@ -282,13 +303,14 @@ mod tests {
     fn schema_shapes() {
         let k = generate();
         for want in [
-            "type Kind = \"Node\" | \"Pod\" | \"Deployment\"\n",
+            "type Kind = \"Node\" | \"Pod\" | \"Deployment\" | \"Lease\"\n",
             "schema DependsOn:\n    kind: Kind\n    name: str\n    condition: Condition\n",
             "schema Deployment:\n    kind: \"Deployment\" = \"Deployment\"\n    metadata: ObjectMeta\n    spec: DeploymentSpec\n    status?: DeploymentStatus\n",
             "    replicas: int\n    selector: {str:str}\n",
             "    command?: [str]\n    env?: {str:str}\n",
             "    readiness?: Probe\n",
-            "schema ProbeTcp:\n    port: int\n\n    check:\n        0 <= port <= 65535\n",
+            "schema ProbeTcp:\n    port: int\n\n    check:\n        1 <= port <= 65535\n",
+            "schema ProbeHttp:\n    path: str\n    port: int\n\n    check:\n        1 <= port <= 65535\n        path.startswith(\"/\")\n",
             "    tcp?: ProbeTcp\n    http?: ProbeHttp\n    exec?: ProbeExec\n",
             "        cpuMillis >= 0\n",
             "        resourceVersion >= 0 if resourceVersion\n",
