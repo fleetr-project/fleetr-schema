@@ -218,6 +218,8 @@ pod = Pod {{
         )
     };
     eval(&probe_pod("tcp = ProbeTcp {port = 80}")).expect("baseline Probe must evaluate");
+    eval(&probe_pod("tcp = ProbeTcp {port = 1}")).expect("tcp port 1 is valid");
+    eval(&probe_pod("http = ProbeHttp {path = \"/\", port = 1}")).expect("http port 1 is valid");
 
     let invalid: Vec<(&str, String)> = vec![
         (
@@ -242,6 +244,15 @@ pod = Pod {{
         ),
         ("port 70000", probe_pod("tcp = ProbeTcp {port = 70000}")),
         ("negative port", probe_pod("tcp = ProbeTcp {port = -1}")),
+        ("tcp port 0", probe_pod("tcp = ProbeTcp {port = 0}")),
+        (
+            "http port 0",
+            probe_pod("http = ProbeHttp {path = \"/\", port = 0}"),
+        ),
+        (
+            "http path without leading slash",
+            probe_pod("http = ProbeHttp {path = \"ready\", port = 80}"),
+        ),
         (
             "http port 70000",
             probe_pod("http = ProbeHttp {path = \"/\", port = 70000}"),
