@@ -57,6 +57,9 @@ schema ProbeHttp:
 schema ProbeExec:
     command: [str]
 
+    check:
+        len(command) > 0
+
 schema Probe:
     tcp?: ProbeTcp
     http?: ProbeHttp
@@ -78,6 +81,9 @@ schema PodSpec:
     containers: [Container]
     nodeName?: str
     nodeSelector?: {str:str}
+
+    check:
+        len(containers) > 0
 
 type PodPhase = "Pending" | "Running" | "Succeeded" | "Failed"
 
