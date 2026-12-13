@@ -114,6 +114,25 @@ deploy = Deployment {
 }
 "#;
 
+const NODE_MIN: &str = r#"
+node = Node {
+    metadata = ObjectMeta {name = "n"}
+    spec = NodeSpec {capacity = Resources {cpuMillis = 1, memoryBytes = 1}}
+}
+"#;
+
+fn pod_with_status(status: &str) -> String {
+    format!(
+        r#"
+pod = Pod {{
+    metadata = ObjectMeta {{name = "p"}}
+    spec = PodSpec {{containers = [Container {{name = "c", image = "i"}}]}}
+    status = PodStatus {{{status}}}
+}}
+"#
+    )
+}
+
 /// Replace `from` with `to` in `src`, asserting the text was there.
 fn patch(src: &str, from: &str, to: &str) -> String {
     assert!(src.contains(from), "test bug: {from:?} not in manifest");
@@ -149,21 +168,7 @@ fn kcl_round_trip() {
     assert_eq!(d.spec.replicas, 1);
     assert!(d.metadata.labels.is_empty() && d.spec.template.spec.node_name.is_none());
 
-    // Valid with a partly set status: each optional range check sees an omitted sibling.
-    for (status, replicas, ready) in [("replicas = 0", 0, 0), ("readyReplicas = 2", 0, 2)] {
-        let m = patch(
-            MINIMAL,
-            "    spec = DeploymentSpec {",
-            &format!("    status = DeploymentStatus {{{status}}}\n    spec = DeploymentSpec {{"),
-        );
-        let v = eval(&m).unwrap_or_else(|e| panic!("partial status {status:?} must evaluate: {e}"));
-        let d: Deployment = serde_json::from_value(object(&v, "deploy", "Deployment")).unwrap();
-        d.validate().unwrap();
-        assert_eq!(
-            (d.status.replicas, d.status.ready_replicas),
-            (replicas, ready)
-        );
-    }
+    // Valid with a partly set status: each optional field sees an omitted sibling.
     let with_status = |status: &str| {
         patch(
             MINIMAL,
@@ -171,14 +176,36 @@ fn kcl_round_trip() {
             &format!("    status = DeploymentStatus {{{status}}}\n    spec = DeploymentSpec {{"),
         )
     };
+    for (status, replicas, ready) in [("replicas = 0", 0, 0), ("readyReplicas = 2", 0, 2)] {
+        let v = eval(&with_status(status))
+            .unwrap_or_else(|e| panic!("partial status {status:?} must evaluate: {e}"));
+        let d: Deployment = serde_json::from_value(object(&v, "deploy", "Deployment")).unwrap();
+        d.validate().unwrap();
+        assert_eq!(
+            (d.status.replicas, d.status.ready_replicas),
+            (replicas, ready)
+        );
+    }
+    // Node and Pod status with one field omitted (a missing `?` would make it required).
+    let v = eval(&patch(
+        NODE_MIN,
+        "    spec = NodeSpec",
+        "    status = NodeStatus {}\n    spec = NodeSpec",
+    ))
+    .expect("NodeStatus {} must evaluate");
+    let n: Node = serde_json::from_value(object(&v, "node", "Node")).unwrap();
+    n.validate().unwrap();
+    assert!(!n.status.ready);
+    for status in ["phase = \"Pending\"", "ready = True"] {
+        let v = eval(&pod_with_status(status))
+            .unwrap_or_else(|e| panic!("PodStatus {{{status}}} must evaluate: {e}"));
+        let p: Pod = serde_json::from_value(object(&v, "pod", "Pod")).unwrap();
+        p.validate().unwrap();
+        assert_eq!(p.status.ready, status == "ready = True");
+    }
 
     // Invalid: each must fail evaluation.
-    let node_min = r#"
-node = Node {
-    metadata = ObjectMeta {name = "n"}
-    spec = NodeSpec {capacity = Resources {cpuMillis = 1, memoryBytes = 1}}
-}
-"#;
+    let node_min = NODE_MIN;
     eval(node_min).expect("baseline Node must evaluate");
     let probe_pod = |probe: &str| {
         format!(
@@ -243,6 +270,18 @@ pod = Pod {{
         (
             "unknown attribute",
             patch(node_min, "node = Node {", "node = Node {\n    bogus = 1"),
+        ),
+        (
+            "DependsOn kind Service",
+            patch(
+                FULL,
+                "DependsOn {kind = \"Deployment\"",
+                "DependsOn {kind = \"Service\"",
+            ),
+        ),
+        (
+            "DependsOn condition Bogus",
+            patch(FULL, "condition = \"Ready\"", "condition = \"Bogus\""),
         ),
         ("negative replicas", with_status("replicas = -1")),
         (
