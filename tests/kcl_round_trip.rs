@@ -3,7 +3,8 @@
 //! (a broken exactly-one check, a lost guard, a missing `?`) fails here.
 
 use fleetr_api::types::{Deployment, Node, Pod};
-use kcl_lang::{ExecProgramArgs, API};
+use kcl_api::gpyrpc::ExecProgramArgs;
+use kcl_api::service::service_impl::KclServiceImpl as API;
 use serde_json::Value;
 
 const SCHEMA: &str = include_str!("../fleetr.k");
