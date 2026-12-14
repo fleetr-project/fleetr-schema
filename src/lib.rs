@@ -8,8 +8,9 @@
 //! [`generate`] by a test, so the schema cannot drift from the types.
 
 use fleetr_api::types::{
-    Condition, Container, Deployment, DeploymentSpec, DeploymentStatus, Kind, Node, NodeSpec,
-    NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec, PodStatus, PodTemplate, Probe, Resources,
+    AccessMode, Condition, Container, Deployment, DeploymentSpec, DeploymentStatus, Kind, Node,
+    NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec, PodStatus, PodTemplate, Probe,
+    Resources, Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_reflection::{
@@ -20,14 +21,18 @@ use std::fmt::Write;
 
 /// Top-level resources. Each gets a `kind` attribute so an evaluated manifest
 /// says which kind every object is (the canonical JSON itself has no `kind`).
-const ROOTS: [&str; 3] = ["Node", "Pod", "Deployment"];
+const ROOTS: [&str; 5] = ["Node", "Pod", "Deployment", "Volume", "VolumeClaim"];
 
 /// Struct types without `Default`: every non-`Option` field is required.
-const NO_DEFAULT: [&str; 1] = ["DependsOn"];
+const NO_DEFAULT: [&str; 3] = ["DependsOn", "Volume", "VolumeClaim"];
 
 /// Fields of `T` that serde accepts being absent.
 fn omittable<T: Default + Serialize + DeserializeOwned>() -> BTreeSet<String> {
-    let full = serde_json::to_value(T::default()).expect("resource types serialize");
+    omittable_from::<T>(serde_json::to_value(T::default()).expect("resource types serialize"))
+}
+
+/// Like [`omittable`] for a type without `Default`: `full` is a valid value with every field set.
+fn omittable_from<T: DeserializeOwned>(full: serde_json::Value) -> BTreeSet<String> {
     let obj = full.as_object().expect("struct serializes to an object");
     obj.keys()
         .filter(|k| {
@@ -55,7 +60,36 @@ fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
         ("PodStatus", omittable::<PodStatus>()),
         ("PodTemplate", omittable::<PodTemplate>()),
         ("Resources", omittable::<Resources>()),
+        (
+            "VolumeClaimSpec",
+            omittable_from::<VolumeClaimSpec>(volume_claim_spec_sample()),
+        ),
+        (
+            "VolumeSpec",
+            omittable_from::<VolumeSpec>(volume_spec_sample()),
+        ),
     ])
+}
+
+/// A valid `VolumeSpec` with every field set (the types have no `Default`).
+fn volume_spec_sample() -> serde_json::Value {
+    serde_json::to_value(VolumeSpec {
+        size_bytes: 1,
+        replicas: 3,
+        access_mode: AccessMode::ReadWriteOnce,
+        nodes: Some(vec!["a".into(), "b".into(), "c".into()]),
+    })
+    .expect("resource types serialize")
+}
+
+/// A valid `VolumeClaimSpec` with every field set.
+fn volume_claim_spec_sample() -> serde_json::Value {
+    serde_json::to_value(VolumeClaimSpec {
+        size_bytes: 1,
+        access_mode: AccessMode::ReadWriteOnce,
+        volume_name: Some("v".into()),
+    })
+    .expect("resource types serialize")
 }
 
 fn registry() -> Registry {
@@ -70,11 +104,18 @@ fn registry() -> Registry {
         .trace_simple_type::<PodPhase>()
         .expect("trace PodPhase");
     tracer.trace_simple_type::<Probe>().expect("trace Probe");
+    tracer
+        .trace_simple_type::<AccessMode>()
+        .expect("trace AccessMode");
     tracer.trace_simple_type::<Node>().expect("trace Node");
     tracer.trace_simple_type::<Pod>().expect("trace Pod");
     tracer
         .trace_simple_type::<Deployment>()
         .expect("trace Deployment");
+    tracer.trace_simple_type::<Volume>().expect("trace Volume");
+    tracer
+        .trace_simple_type::<VolumeClaim>()
+        .expect("trace VolumeClaim");
     tracer.registry().expect("all enum variants traced")
 }
 
@@ -301,15 +342,43 @@ mod tests {
         assert!(omittable::<DeploymentSpec>().is_empty());
         assert_eq!(
             omittable::<PodSpec>(),
-            BTreeSet::from(["nodeName".to_string(), "nodeSelector".to_string()])
+            BTreeSet::from([
+                "nodeName".to_string(),
+                "nodeSelector".to_string(),
+                "volumeClaims".to_string()
+            ])
         );
+        // Volume kinds: sizeBytes and accessMode are required, the rest may be omitted.
+        assert_eq!(
+            omittable_from::<VolumeSpec>(volume_spec_sample()),
+            BTreeSet::from(["nodes".to_string(), "replicas".to_string()])
+        );
+        assert_eq!(
+            omittable_from::<VolumeClaimSpec>(volume_claim_spec_sample()),
+            BTreeSet::from(["volumeName".to_string()])
+        );
+    }
+
+    #[test]
+    fn volume_schema_shapes() {
+        let k = generate();
+        for want in [
+            "type AccessMode = \"ReadWriteOnce\" | \"ReadWriteMany\"\n",
+            "schema VolumeSpec:\n    sizeBytes: int\n    replicas?: int\n    accessMode: AccessMode\n    nodes?: [str]\n",
+            "schema VolumeClaimSpec:\n    sizeBytes: int\n    accessMode: AccessMode\n    volumeName?: str\n",
+            "schema Volume:\n    kind: \"Volume\" = \"Volume\"\n",
+            "schema VolumeClaim:\n    kind: \"VolumeClaim\" = \"VolumeClaim\"\n",
+            "    volumeClaims?: [str]\n",
+        ] {
+            assert!(k.contains(want), "missing {want:?} in:\n{k}");
+        }
     }
 
     #[test]
     fn schema_shapes() {
         let k = generate();
         for want in [
-            "type Kind = \"Node\" | \"Pod\" | \"Deployment\" | \"Lease\"\n",
+            "type Kind = \"Node\" | \"Pod\" | \"Deployment\" | \"Lease\" | \"Volume\" | \"VolumeClaim\"\n",
             "schema DependsOn:\n    kind: Kind\n    name: str\n    condition: Condition\n",
             "schema Deployment:\n    kind: \"Deployment\" = \"Deployment\"\n    metadata: ObjectMeta\n    spec: DeploymentSpec\n    status?: DeploymentStatus\n",
             "    replicas: int\n    selector: {str:str}\n",
@@ -318,7 +387,7 @@ mod tests {
             "schema ProbeTcp:\n    port: int\n\n    check:\n        1 <= port <= 65535\n",
             "schema ProbeHttp:\n    path: str\n    port: int\n\n    check:\n        1 <= port <= 65535\n        path.startswith(\"/\")\n",
             "schema ProbeExec:\n    command: [str]\n\n    check:\n        len(command) > 0\n",
-            "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n\n    check:\n        len(containers) > 0\n",
+            "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n    volumeClaims?: [str]\n\n    check:\n        len(containers) > 0\n",
             "    tcp?: ProbeTcp\n    http?: ProbeHttp\n    exec?: ProbeExec\n",
             "        cpuMillis >= 0\n",
             "        resourceVersion >= 0 if resourceVersion\n",
