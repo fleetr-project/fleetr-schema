@@ -2,7 +2,7 @@
 //! evaluator, so a generator bug that still emits syntactically valid KCL
 //! (a broken exactly-one check, a lost guard, a missing `?`) fails here.
 
-use fleetr_api::types::{Deployment, Node, Pod};
+use fleetr_api::types::{Deployment, Kind, Node, Pod};
 use kcl_api::gpyrpc::ExecProgramArgs;
 use kcl_api::service::service_impl::KclServiceImpl as API;
 use serde_json::Value;
@@ -50,7 +50,12 @@ node = Node {
 }
 
 pod = Pod {
-    metadata = ObjectMeta {name = "web-1", labels = {app = "web"}, resourceVersion = 0}
+    metadata = ObjectMeta {
+        name = "web-1"
+        labels = {app = "web"}
+        resourceVersion = 0
+        owner = OwnerRef {kind = "Deployment", name = "web", incarnation = 3}
+    }
     spec = PodSpec {
         containers = [
             Container {
@@ -155,6 +160,15 @@ fn kcl_round_trip() {
     assert_eq!(node.metadata.depends_on.len(), 1);
     assert!(node.spec.unschedulable);
     assert_eq!(pod.spec.containers.len(), 3);
+    let owner = pod
+        .metadata
+        .owner
+        .as_ref()
+        .expect("owner survives evaluation");
+    assert_eq!(
+        (owner.kind, owner.name.as_str(), owner.incarnation),
+        (Kind::Deployment, "web", 3)
+    );
     assert!(pod
         .spec
         .containers
@@ -167,6 +181,10 @@ fn kcl_round_trip() {
     let d: Deployment = serde_json::from_value(object(&min, "deploy", "Deployment")).unwrap();
     d.validate().unwrap();
     assert_eq!(d.spec.replicas, 1);
+    assert!(
+        d.metadata.owner.is_none(),
+        "a manifest without owner must validate"
+    );
     assert!(d.metadata.labels.is_empty() && d.spec.template.spec.node_name.is_none());
 
     // Valid with a partly set status: each optional field sees an omitted sibling.
@@ -244,6 +262,22 @@ pod = Pod {{
                 MINIMAL,
                 "ObjectMeta {name = \"web\"}",
                 "ObjectMeta {name = \"web\", resourceVersion = -1}",
+            ),
+        ),
+        (
+            "owner without name",
+            patch(
+                MINIMAL,
+                "ObjectMeta {name = \"web\"}",
+                "ObjectMeta {name = \"web\", owner = OwnerRef {kind = \"Deployment\", incarnation = 1}}",
+            ),
+        ),
+        (
+            "negative owner incarnation",
+            patch(
+                MINIMAL,
+                "ObjectMeta {name = \"web\"}",
+                "ObjectMeta {name = \"web\", owner = OwnerRef {kind = \"Deployment\", name = \"d\", incarnation = -1}}",
             ),
         ),
         ("port 70000", probe_pod("tcp = ProbeTcp {port = 70000}")),

@@ -24,7 +24,7 @@ use std::fmt::Write;
 const ROOTS: [&str; 5] = ["Node", "Pod", "Deployment", "Volume", "VolumeClaim"];
 
 /// Struct types without `Default`: every non-`Option` field is required.
-const NO_DEFAULT: [&str; 3] = ["DependsOn", "Volume", "VolumeClaim"];
+const NO_DEFAULT: [&str; 4] = ["DependsOn", "OwnerRef", "Volume", "VolumeClaim"];
 
 /// Fields of `T` that serde accepts being absent.
 fn omittable<T: Default + Serialize + DeserializeOwned>() -> BTreeSet<String> {
@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn omittable_follows_serde_defaults() {
         let o = omittable::<ObjectMeta>();
-        let want = ["labels", "resourceVersion", "dependsOn"];
+        let want = ["labels", "resourceVersion", "dependsOn", "owner"];
         assert_eq!(o, want.iter().map(|s| s.to_string()).collect());
         assert!(omittable::<DeploymentSpec>().is_empty());
         assert_eq!(
