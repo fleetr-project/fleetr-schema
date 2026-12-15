@@ -21,7 +21,7 @@ Closes the three hypotheses left open by `docs/poc-kcl.md` in the integration re
 - The embedded loader resolves imports **from disk only**. With no `fleetr.k` on disk, `import fleetr` fails (`import_fleetr_fails_without_the_package_on_disk`); passing the schema through `k_code_list` does not make it importable. So the import form cannot be done purely in memory.
 - `fleetr.k` generation is unchanged; no extra generated file is needed. The `kcl.mod` is a fixed three-field file.
 
-**What fleetr-ctl would have to do** (proposed follow-up Issue in fleetr-project/fleetr-ctl, not done here): before evaluating, materialise a directory containing `fleetr/fleetr.k` (from `fleetr_schema`'s embedded text) and a `kcl.mod`, set `work_dir` to it, and evaluate the user's real manifest files by path instead of prepending the schema. Manifests then say `import fleetr` and use `fleetr.Deployment`. Keep accepting un-imported manifests for one release (prepend the schema when the manifest has no `import fleetr`) so existing manifests keep working. Remove the `shortcut:` comment in `src/kcl.rs`. Cost to measure: one scratch directory per evaluation (a cache dir keyed by schema hash avoids rewriting). Note also that evaluation already creates `~/.kcl/kpm` (poc-kcl.md).
+**What fleetr-ctl would have to do** (follow-up Issue fleetr-project/fleetr-ctl#37, not done here): before evaluating, materialise a directory containing `fleetr/fleetr.k` (from `fleetr_schema`'s embedded text) and a `kcl.mod`, set `work_dir` to it, and evaluate the user's real manifest files by path instead of prepending the schema. Manifests then say `import fleetr` and use `fleetr.Deployment`. Keep accepting un-imported manifests for one release (prepend the schema when the manifest has no `import fleetr`) so existing manifests keep working. Remove the `shortcut:` comment in `src/kcl.rs`. Cost to measure: one scratch directory per evaluation (a cache dir keyed by schema hash avoids rewriting). Note also that evaluation already creates `~/.kcl/kpm` (poc-kcl.md).
 
 ## 2. Multi-file manifests
 
@@ -60,5 +60,5 @@ Limits and quirks:
 **Manual check** (for a real editor, not run here): install the KCL plugin for the editor, open a directory laid out as above, open a file containing `import fleetr` and `d = fleetr.Deployment {` and press the completion shortcut on the empty line inside the braces; expect `metadata` and `spec`.
 
 ## Follow-ups
-- fleetr-ctl: materialise the importable package and evaluate real files (section 1). To be filed as an Issue there.
+- fleetr-ctl: materialise the importable package and evaluate real files (section 1): fleetr-project/fleetr-ctl#37.
 - Not done here (out of scope): `ctl validate/render`, editor plugin packaging, bumping KCL.
