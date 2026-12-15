@@ -97,9 +97,17 @@ schema PodSpec:
 
 type PodPhase = "Pending" | "Running" | "Succeeded" | "Failed"
 
+schema ContainerStatus:
+    name: str
+    restartCount?: int
+
+    check:
+        restartCount >= 0 if restartCount
+
 schema PodStatus:
     phase?: PodPhase
     ready?: bool
+    containerStatuses?: [ContainerStatus]
 
 schema Pod:
     kind: "Pod" = "Pod"
