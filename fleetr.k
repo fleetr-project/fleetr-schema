@@ -10,11 +10,20 @@ schema DependsOn:
     name: str
     condition: Condition
 
+schema OwnerRef:
+    kind: Kind
+    name: str
+    incarnation: int
+
+    check:
+        incarnation >= 0
+
 schema ObjectMeta:
     name: str
     labels?: {str:str}
     resourceVersion?: int
     dependsOn?: [DependsOn]
+    owner?: OwnerRef
 
     check:
         resourceVersion >= 0 if resourceVersion
