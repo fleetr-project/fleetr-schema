@@ -83,7 +83,14 @@ pod = Pod {
         nodeName = "node-1"
         nodeSelector = {zone = "a"}
     }
-    status = PodStatus {phase = "Running", ready = True}
+    status = PodStatus {
+        phase = "Running"
+        ready = True
+        containerStatuses = [
+            ContainerStatus {name = "tcp", restartCount = 2}
+            ContainerStatus {name = "http"}
+        ]
+    }
 }
 
 deploy = Deployment {
@@ -174,6 +181,14 @@ fn kcl_round_trip() {
         .containers
         .iter()
         .all(|c| c.readiness.is_some() && c.liveness.is_some()));
+    // containerStatuses survive evaluation; an omitted restartCount defaults to 0.
+    let cs: Vec<(&str, u32)> = pod
+        .status
+        .container_statuses
+        .iter()
+        .map(|c| (c.name.as_str(), c.restart_count))
+        .collect();
+    assert_eq!(cs, [("tcp", 2), ("http", 0)]);
     assert_eq!(deploy.status.ready_replicas, 1);
 
     // Valid with omissions: required attributes only.
@@ -215,12 +230,24 @@ fn kcl_round_trip() {
     let n: Node = serde_json::from_value(object(&v, "node", "Node")).unwrap();
     n.validate().unwrap();
     assert!(!n.status.ready);
-    for status in ["phase = \"Pending\"", "ready = True"] {
+    for status in [
+        "phase = \"Pending\"",
+        "ready = True",
+        "containerStatuses = [ContainerStatus {name = \"c\", restartCount = 3}]",
+        "containerStatuses = []",
+    ] {
         let v = eval(&pod_with_status(status))
             .unwrap_or_else(|e| panic!("PodStatus {{{status}}} must evaluate: {e}"));
         let p: Pod = serde_json::from_value(object(&v, "pod", "Pod")).unwrap();
         p.validate().unwrap();
         assert_eq!(p.status.ready, status == "ready = True");
+        if status.contains("restartCount = 3") {
+            assert_eq!(p.status.container_statuses.len(), 1);
+            assert_eq!(p.status.container_statuses[0].name, "c");
+            assert_eq!(p.status.container_statuses[0].restart_count, 3);
+        } else {
+            assert!(p.status.container_statuses.is_empty());
+        }
     }
 
     // Invalid: each must fail evaluation.
@@ -357,6 +384,16 @@ pod = Pod {{
         (
             "negative readyReplicas",
             patch(FULL, "readyReplicas = 1", "readyReplicas = -1"),
+        ),
+        (
+            "negative restartCount",
+            pod_with_status(
+                "containerStatuses = [ContainerStatus {name = \"c\", restartCount = -1}]",
+            ),
+        ),
+        (
+            "container status without name",
+            pod_with_status("containerStatuses = [ContainerStatus {restartCount = 1}]"),
         ),
     ];
     for (what, manifest) in &invalid {

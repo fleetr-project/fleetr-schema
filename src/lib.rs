@@ -8,9 +8,9 @@
 //! [`generate`] by a test, so the schema cannot drift from the types.
 
 use fleetr_api::types::{
-    AccessMode, Condition, Container, Deployment, DeploymentSpec, DeploymentStatus, Kind, Node,
-    NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec, PodStatus, PodTemplate, Probe,
-    Resources, Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
+    AccessMode, Condition, Container, ContainerStatus, Deployment, DeploymentSpec,
+    DeploymentStatus, Kind, Node, NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec,
+    PodStatus, PodTemplate, Probe, Resources, Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_reflection::{
@@ -48,6 +48,7 @@ fn omittable_from<T: DeserializeOwned>(full: serde_json::Value) -> BTreeSet<Stri
 fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
     BTreeMap::from([
         ("Container", omittable::<Container>()),
+        ("ContainerStatus", omittable::<ContainerStatus>()),
         ("Deployment", omittable::<Deployment>()),
         ("DeploymentSpec", omittable::<DeploymentSpec>()),
         ("DeploymentStatus", omittable::<DeploymentStatus>()),
@@ -340,6 +341,20 @@ mod tests {
         let want = ["labels", "resourceVersion", "dependsOn", "owner"];
         assert_eq!(o, want.iter().map(|s| s.to_string()).collect());
         assert!(omittable::<DeploymentSpec>().is_empty());
+        // containerStatuses is serde-default, so it stays optional in the schema;
+        // ContainerStatus.name is required, restartCount may be omitted.
+        assert_eq!(
+            omittable::<PodStatus>(),
+            BTreeSet::from([
+                "phase".to_string(),
+                "ready".to_string(),
+                "containerStatuses".to_string()
+            ])
+        );
+        assert_eq!(
+            omittable::<ContainerStatus>(),
+            BTreeSet::from(["restartCount".to_string()])
+        );
         assert_eq!(
             omittable::<PodSpec>(),
             BTreeSet::from([
@@ -389,6 +404,8 @@ mod tests {
             "schema ProbeExec:\n    command: [str]\n\n    check:\n        len(command) > 0\n",
             "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n    volumeClaims?: [str]\n\n    check:\n        len(containers) > 0\n",
             "    tcp?: ProbeTcp\n    http?: ProbeHttp\n    exec?: ProbeExec\n",
+            "schema ContainerStatus:\n    name: str\n    restartCount?: int\n\n    check:\n        restartCount >= 0 if restartCount\n",
+            "schema PodStatus:\n    phase?: PodPhase\n    ready?: bool\n    containerStatuses?: [ContainerStatus]\n",
             "        cpuMillis >= 0\n",
             "        resourceVersion >= 0 if resourceVersion\n",
         ] {
@@ -399,6 +416,7 @@ mod tests {
         assert!(pos("schema Probe:") < pos("readiness?: Probe"));
         assert!(pos("schema ObjectMeta:") < pos("metadata: ObjectMeta"));
         assert!(pos("type Kind") < pos("kind: Kind"));
+        assert!(pos("schema ContainerStatus:") < pos("containerStatuses?: [ContainerStatus]"));
         assert_eq!(k.matches("schema Resources:").count(), 1, "defined once");
     }
 
