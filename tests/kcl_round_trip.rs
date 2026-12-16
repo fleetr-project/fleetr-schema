@@ -94,7 +94,7 @@ pod = Pod {
 }
 
 deploy = Deployment {
-    metadata = ObjectMeta {name = "web", labels = {tier = "front"}, resourceVersion = 3}
+    metadata = ObjectMeta {name = "web", labels = {tier = "front"}, resourceVersion = 3, createRevision = 3}
     spec = DeploymentSpec {
         replicas = 2
         selector = {app = "web"}
@@ -190,6 +190,8 @@ fn kcl_round_trip() {
         .collect();
     assert_eq!(cs, [("tcp", 2), ("http", 0)]);
     assert_eq!(deploy.status.ready_replicas, 1);
+    // createRevision evaluates and round-trips into the Rust type.
+    assert_eq!(deploy.metadata.create_revision, 3);
 
     // Valid with omissions: required attributes only.
     let min = eval(MINIMAL).unwrap_or_else(|e| panic!("MINIMAL manifest must evaluate: {e}"));
@@ -289,6 +291,14 @@ pod = Pod {{
                 MINIMAL,
                 "ObjectMeta {name = \"web\"}",
                 "ObjectMeta {name = \"web\", resourceVersion = -1}",
+            ),
+        ),
+        (
+            "negative createRevision",
+            patch(
+                MINIMAL,
+                "ObjectMeta {name = \"web\"}",
+                "ObjectMeta {name = \"web\", createRevision = -1}",
             ),
         ),
         (

@@ -338,7 +338,13 @@ mod tests {
     #[test]
     fn omittable_follows_serde_defaults() {
         let o = omittable::<ObjectMeta>();
-        let want = ["labels", "resourceVersion", "dependsOn", "owner"];
+        let want = [
+            "labels",
+            "resourceVersion",
+            "createRevision",
+            "dependsOn",
+            "owner",
+        ];
         assert_eq!(o, want.iter().map(|s| s.to_string()).collect());
         assert!(omittable::<DeploymentSpec>().is_empty());
         // containerStatuses is serde-default, so it stays optional in the schema;
@@ -407,7 +413,8 @@ mod tests {
             "schema ContainerStatus:\n    name: str\n    restartCount?: int\n\n    check:\n        restartCount >= 0 if restartCount\n",
             "schema PodStatus:\n    phase?: PodPhase\n    ready?: bool\n    containerStatuses?: [ContainerStatus]\n",
             "        cpuMillis >= 0\n",
-            "        resourceVersion >= 0 if resourceVersion\n",
+            "schema ObjectMeta:\n    name: str\n    labels?: {str:str}\n    resourceVersion?: int\n    createRevision?: int\n    dependsOn?: [DependsOn]\n    owner?: OwnerRef\n",
+            "        resourceVersion >= 0 if resourceVersion\n        createRevision >= 0 if createRevision\n",
         ] {
             assert!(k.contains(want), "missing {want:?} in:\n{k}");
         }
