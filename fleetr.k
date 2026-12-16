@@ -22,11 +22,13 @@ schema ObjectMeta:
     name: str
     labels?: {str:str}
     resourceVersion?: int
+    createRevision?: int
     dependsOn?: [DependsOn]
     owner?: OwnerRef
 
     check:
         resourceVersion >= 0 if resourceVersion
+        createRevision >= 0 if createRevision
 
 schema Resources:
     cpuMillis: int
