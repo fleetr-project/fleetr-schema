@@ -44,6 +44,7 @@ schema NodeSpec:
 
 schema NodeStatus:
     ready?: bool
+    logAddress?: str
 
 schema Node:
     kind: "Node" = "Node"
