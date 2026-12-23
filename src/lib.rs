@@ -354,7 +354,8 @@ mod tests {
             BTreeSet::from([
                 "phase".to_string(),
                 "ready".to_string(),
-                "containerStatuses".to_string()
+                "containerStatuses".to_string(),
+                "podIp".to_string()
             ])
         );
         assert_eq!(
@@ -366,7 +367,8 @@ mod tests {
             BTreeSet::from([
                 "nodeName".to_string(),
                 "nodeSelector".to_string(),
-                "volumeClaims".to_string()
+                "volumeClaims".to_string(),
+                "hostNetwork".to_string()
             ])
         );
         // Volume kinds: sizeBytes and accessMode are required, the rest may be omitted.
@@ -408,10 +410,11 @@ mod tests {
             "schema ProbeTcp:\n    port: int\n\n    check:\n        1 <= port <= 65535\n",
             "schema ProbeHttp:\n    path: str\n    port: int\n\n    check:\n        1 <= port <= 65535\n        path.startswith(\"/\")\n",
             "schema ProbeExec:\n    command: [str]\n\n    check:\n        len(command) > 0\n",
-            "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n    volumeClaims?: [str]\n\n    check:\n        len(containers) > 0\n",
+            "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n    volumeClaims?: [str]\n    hostNetwork?: bool\n\n    check:\n        len(containers) > 0\n",
             "    tcp?: ProbeTcp\n    http?: ProbeHttp\n    exec?: ProbeExec\n",
             "schema ContainerStatus:\n    name: str\n    restartCount?: int\n\n    check:\n        restartCount >= 0 if restartCount\n",
-            "schema PodStatus:\n    phase?: PodPhase\n    ready?: bool\n    containerStatuses?: [ContainerStatus]\n",
+            "schema NodeStatus:\n    ready?: bool\n    logAddress?: str\n    podCidr?: str\n",
+            "schema PodStatus:\n    phase?: PodPhase\n    ready?: bool\n    containerStatuses?: [ContainerStatus]\n    podIp?: str\n",
             "        cpuMillis >= 0\n",
             "schema ObjectMeta:\n    name: str\n    labels?: {str:str}\n    resourceVersion?: int\n    createRevision?: int\n    dependsOn?: [DependsOn]\n    owner?: OwnerRef\n",
             "        resourceVersion >= 0 if resourceVersion\n        createRevision >= 0 if createRevision\n",

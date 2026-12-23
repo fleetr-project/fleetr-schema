@@ -45,6 +45,7 @@ schema NodeSpec:
 schema NodeStatus:
     ready?: bool
     logAddress?: str
+    podCidr?: str
 
 schema Node:
     kind: "Node" = "Node"
@@ -94,6 +95,7 @@ schema PodSpec:
     nodeName?: str
     nodeSelector?: {str:str}
     volumeClaims?: [str]
+    hostNetwork?: bool
 
     check:
         len(containers) > 0
@@ -111,6 +113,7 @@ schema PodStatus:
     phase?: PodPhase
     ready?: bool
     containerStatuses?: [ContainerStatus]
+    podIp?: str
 
 schema Pod:
     kind: "Pod" = "Pod"
