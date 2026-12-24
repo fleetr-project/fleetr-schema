@@ -9,8 +9,9 @@
 
 use fleetr_api::types::{
     AccessMode, Condition, Container, ContainerStatus, Deployment, DeploymentSpec,
-    DeploymentStatus, Kind, Node, NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec,
-    PodStatus, PodTemplate, Probe, Resources, Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
+    DeploymentStatus, Endpoint, Kind, Node, NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase,
+    PodSpec, PodStatus, PodTemplate, Probe, Protocol, Resources, Service, ServicePort, ServiceSpec,
+    ServiceStatus, Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_reflection::{
@@ -21,7 +22,14 @@ use std::fmt::Write;
 
 /// Top-level resources. Each gets a `kind` attribute so an evaluated manifest
 /// says which kind every object is (the canonical JSON itself has no `kind`).
-const ROOTS: [&str; 5] = ["Node", "Pod", "Deployment", "Volume", "VolumeClaim"];
+const ROOTS: [&str; 6] = [
+    "Node",
+    "Pod",
+    "Deployment",
+    "Service",
+    "Volume",
+    "VolumeClaim",
+];
 
 /// Struct types without `Default`: every non-`Option` field is required.
 const NO_DEFAULT: [&str; 4] = ["DependsOn", "OwnerRef", "Volume", "VolumeClaim"];
@@ -61,6 +69,11 @@ fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
         ("PodStatus", omittable::<PodStatus>()),
         ("PodTemplate", omittable::<PodTemplate>()),
         ("Resources", omittable::<Resources>()),
+        ("Service", omittable::<Service>()),
+        ("ServiceSpec", omittable::<ServiceSpec>()),
+        ("ServiceStatus", omittable::<ServiceStatus>()),
+        ("ServicePort", omittable::<ServicePort>()),
+        ("Endpoint", omittable::<Endpoint>()),
         (
             "VolumeClaimSpec",
             omittable_from::<VolumeClaimSpec>(volume_claim_spec_sample()),
@@ -108,11 +121,17 @@ fn registry() -> Registry {
     tracer
         .trace_simple_type::<AccessMode>()
         .expect("trace AccessMode");
+    tracer
+        .trace_simple_type::<Protocol>()
+        .expect("trace Protocol");
     tracer.trace_simple_type::<Node>().expect("trace Node");
     tracer.trace_simple_type::<Pod>().expect("trace Pod");
     tracer
         .trace_simple_type::<Deployment>()
         .expect("trace Deployment");
+    tracer
+        .trace_simple_type::<Service>()
+        .expect("trace Service");
     tracer.trace_simple_type::<Volume>().expect("trace Volume");
     tracer
         .trace_simple_type::<VolumeClaim>()
@@ -223,18 +242,22 @@ fn ident(name: &str) -> String {
 }
 
 /// Per-field range checks that replace the generic mapping: fleetr-api rejects port 0.
-const FIELD_CHECKS: [(&str, &str, &str); 2] = [
+const FIELD_CHECKS: [(&str, &str, &str); 4] = [
     ("ProbeTcp", "port", "1 <= {} <= 65535"),
     ("ProbeHttp", "port", "1 <= {} <= 65535"),
+    ("ServicePort", "port", "1 <= {} <= 65535"),
+    ("ServicePort", "targetPort", "1 <= {} <= 65535"),
 ];
 
 /// Extra checks that fleetr-api validation enforces and no field type expresses.
-/// fleetr-api rejects an empty exec command (`validate_probe`) and an empty container list
-/// (`validate_pod_spec`) with `Reason::Empty`.
-const EXTRA_CHECKS: [(&str, &str); 3] = [
+/// fleetr-api rejects an empty exec command (`validate_probe`), an empty container list
+/// (`validate_pod_spec`), and an empty Service selector or port list with `Reason::Empty`.
+const EXTRA_CHECKS: [(&str, &str); 5] = [
     ("ProbeHttp", "path.startswith(\"/\")"),
     ("ProbeExec", "len(command) > 0"),
     ("PodSpec", "len(containers) > 0"),
+    ("ServiceSpec", "len(selector) > 0"),
+    ("ServiceSpec", "len(ports) > 0"),
 ];
 
 fn render_struct(
@@ -398,10 +421,32 @@ mod tests {
     }
 
     #[test]
+    fn service_schema_shapes() {
+        let k = generate();
+        for want in [
+            "type Protocol = \"Tcp\" | \"Udp\"\n",
+            "schema Service:\n    kind: \"Service\" = \"Service\"\n    metadata: ObjectMeta\n    spec: ServiceSpec\n    status?: ServiceStatus\n",
+            "schema ServiceSpec:\n    selector: {str:str}\n    ports: [ServicePort]\n\n    check:\n        len(selector) > 0\n        len(ports) > 0\n",
+            "schema ServiceStatus:\n    clusterIp?: str\n    endpoints?: [Endpoint]\n",
+            "schema Endpoint:\n    pod: str\n    ip: str\n    node?: str\n",
+        ] {
+            assert!(k.contains(want), "missing {want:?} in:\n{k}");
+        }
+        // ServicePort fields are serde-default, so the schema marks them
+        // optional; the range check still rejects an out-of-range port.
+        assert!(k.contains("schema ServicePort:\n"), "{k}");
+        assert!(k.contains("1 <= port <= 65535 if port\n"), "{k}");
+        assert!(
+            k.contains("1 <= targetPort <= 65535 if targetPort\n"),
+            "{k}"
+        );
+    }
+
+    #[test]
     fn schema_shapes() {
         let k = generate();
         for want in [
-            "type Kind = \"Node\" | \"Pod\" | \"Deployment\" | \"Lease\" | \"Volume\" | \"VolumeClaim\"\n",
+            "type Kind = \"Node\" | \"Pod\" | \"Deployment\" | \"Service\" | \"Lease\" | \"Volume\" | \"VolumeClaim\"\n",
             "schema DependsOn:\n    kind: Kind\n    name: str\n    condition: Condition\n",
             "schema Deployment:\n    kind: \"Deployment\" = \"Deployment\"\n    metadata: ObjectMeta\n    spec: DeploymentSpec\n    status?: DeploymentStatus\n",
             "    replicas: int\n    selector: {str:str}\n",
