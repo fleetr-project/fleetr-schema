@@ -9,9 +9,10 @@
 
 use fleetr_api::types::{
     AccessMode, Condition, Container, ContainerStatus, Deployment, DeploymentSpec,
-    DeploymentStatus, Endpoint, Kind, Node, NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase,
-    PodSpec, PodStatus, PodTemplate, Probe, Protocol, Resources, Service, ServicePort, ServiceSpec,
-    ServiceStatus, Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
+    DeploymentStatus, Endpoint, Ingress, IngressRule, IngressSpec, Kind, Node, NodeSpec,
+    NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec, PodStatus, PodTemplate, Probe, Protocol,
+    Resources, Service, ServicePort, ServiceSpec, ServiceStatus, Volume, VolumeClaim,
+    VolumeClaimSpec, VolumeSpec,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_reflection::{
@@ -22,11 +23,12 @@ use std::fmt::Write;
 
 /// Top-level resources. Each gets a `kind` attribute so an evaluated manifest
 /// says which kind every object is (the canonical JSON itself has no `kind`).
-const ROOTS: [&str; 6] = [
+const ROOTS: [&str; 7] = [
     "Node",
     "Pod",
     "Deployment",
     "Service",
+    "Ingress",
     "Volume",
     "VolumeClaim",
 ];
@@ -74,6 +76,9 @@ fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
         ("ServiceStatus", omittable::<ServiceStatus>()),
         ("ServicePort", omittable::<ServicePort>()),
         ("Endpoint", omittable::<Endpoint>()),
+        ("Ingress", omittable::<Ingress>()),
+        ("IngressSpec", omittable::<IngressSpec>()),
+        ("IngressRule", omittable::<IngressRule>()),
         (
             "VolumeClaimSpec",
             omittable_from::<VolumeClaimSpec>(volume_claim_spec_sample()),
@@ -132,6 +137,9 @@ fn registry() -> Registry {
     tracer
         .trace_simple_type::<Service>()
         .expect("trace Service");
+    tracer
+        .trace_simple_type::<Ingress>()
+        .expect("trace Ingress");
     tracer.trace_simple_type::<Volume>().expect("trace Volume");
     tracer
         .trace_simple_type::<VolumeClaim>()
@@ -242,22 +250,26 @@ fn ident(name: &str) -> String {
 }
 
 /// Per-field range checks that replace the generic mapping: fleetr-api rejects port 0.
-const FIELD_CHECKS: [(&str, &str, &str); 4] = [
+const FIELD_CHECKS: [(&str, &str, &str); 5] = [
     ("ProbeTcp", "port", "1 <= {} <= 65535"),
     ("ProbeHttp", "port", "1 <= {} <= 65535"),
     ("ServicePort", "port", "1 <= {} <= 65535"),
     ("ServicePort", "targetPort", "1 <= {} <= 65535"),
+    ("IngressRule", "backendPort", "1 <= {} <= 65535"),
 ];
 
 /// Extra checks that fleetr-api validation enforces and no field type expresses.
 /// fleetr-api rejects an empty exec command (`validate_probe`), an empty container list
-/// (`validate_pod_spec`), and an empty Service selector or port list with `Reason::Empty`.
-const EXTRA_CHECKS: [(&str, &str); 5] = [
+/// (`validate_pod_spec`), an empty Service selector or port list, and an empty Ingress
+/// rule list with `Reason::Empty`; an Ingress rule path must start with `/`.
+const EXTRA_CHECKS: [(&str, &str); 7] = [
     ("ProbeHttp", "path.startswith(\"/\")"),
     ("ProbeExec", "len(command) > 0"),
     ("PodSpec", "len(containers) > 0"),
     ("ServiceSpec", "len(selector) > 0"),
     ("ServiceSpec", "len(ports) > 0"),
+    ("IngressSpec", "len(rules) > 0"),
+    ("IngressRule", "path.startswith(\"/\") if path"),
 ];
 
 fn render_struct(
@@ -443,10 +455,29 @@ mod tests {
     }
 
     #[test]
+    fn ingress_schema_shapes() {
+        let k = generate();
+        for want in [
+            "schema Ingress:\n    kind: \"Ingress\" = \"Ingress\"\n    metadata: ObjectMeta\n    spec: IngressSpec\n",
+            "schema IngressSpec:\n    rules: [IngressRule]\n\n    check:\n        len(rules) > 0\n",
+            "schema IngressRule:\n    host?: str\n    path?: str\n    backendService: str\n    backendPort?: int\n",
+        ] {
+            assert!(k.contains(want), "missing {want:?} in:\n{k}");
+        }
+        // backendPort is serde-default, so the schema marks it optional;
+        // the range check still rejects port 0 when it is set.
+        assert!(
+            k.contains("1 <= backendPort <= 65535 if backendPort\n"),
+            "{k}"
+        );
+        assert!(k.contains("path.startswith(\"/\") if path\n"), "{k}");
+    }
+
+    #[test]
     fn schema_shapes() {
         let k = generate();
         for want in [
-            "type Kind = \"Node\" | \"Pod\" | \"Deployment\" | \"Service\" | \"Lease\" | \"Volume\" | \"VolumeClaim\"\n",
+            "type Kind = \"Node\" | \"Pod\" | \"Deployment\" | \"Service\" | \"Ingress\" | \"Lease\" | \"Volume\" | \"VolumeClaim\"\n",
             "schema DependsOn:\n    kind: Kind\n    name: str\n    condition: Condition\n",
             "schema Deployment:\n    kind: \"Deployment\" = \"Deployment\"\n    metadata: ObjectMeta\n    spec: DeploymentSpec\n    status?: DeploymentStatus\n",
             "    replicas: int\n    selector: {str:str}\n",
