@@ -375,11 +375,11 @@ pod = Pod {{
             patch(node_min, "node = Node {", "node = Node {\n    bogus = 1"),
         ),
         (
-            "DependsOn kind Service",
+            "DependsOn kind Bogus",
             patch(
                 FULL,
                 "DependsOn {kind = \"Deployment\"",
-                "DependsOn {kind = \"Service\"",
+                "DependsOn {kind = \"Bogus\"",
             ),
         ),
         (
