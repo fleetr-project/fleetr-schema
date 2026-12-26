@@ -410,3 +410,181 @@ pod = Pod {{
         assert!(eval(manifest).is_err(), "{what}: must fail KCL evaluation");
     }
 }
+
+const RBAC: &str = r#"
+role = Role {
+    metadata = ObjectMeta {name = "reader"}
+    spec = RoleSpec {
+        rules = [
+            Rule {verbs = ["get", "list"], kinds = ["Pod"], scope = "all", history = True}
+            Rule {verbs = ["get"], kinds = ["Pod", "Deployment"], scope = ScopeNames {names = ["web", "db"]}, history = False}
+            Rule {verbs = ["status", "logs"], kinds = ["Pod"], scope = "self", history = False}
+            Rule {verbs = ["plan", "audit"], kinds = [], scope = "all", history = False}
+        ]
+    }
+}
+
+binding = Binding {
+    metadata = ObjectMeta {name = "alice-reader"}
+    spec = BindingSpec {subject = "alice", roles = ["reader"]}
+}
+"#;
+
+#[test]
+fn rbac_kcl_round_trip() {
+    use fleetr_api::policy::{PolicyKind, Rule, Scope, Subject, Verb};
+    use fleetr_api::types::{Binding, BindingSpec, ObjectMeta, Role, RoleSpec};
+
+    let all = eval(RBAC).unwrap_or_else(|e| panic!("RBAC manifest must evaluate: {e}"));
+    let role_json = object(&all, "role", "Role");
+    let binding_json = object(&all, "binding", "Binding");
+    // The scope wire forms survive evaluation exactly: word scopes stay
+    // strings, the names scope stays a `{"names": [..]}` object.
+    let rules = role_json["spec"]["rules"].as_array().unwrap();
+    assert_eq!(rules[0]["scope"], "all");
+    assert_eq!(
+        rules[1]["scope"],
+        serde_json::json!({"names": ["web", "db"]})
+    );
+    assert_eq!(rules[2]["scope"], "self");
+    assert_eq!(binding_json["spec"]["subject"], "alice");
+
+    let role: Role = serde_json::from_value(role_json).unwrap();
+    let binding: Binding = serde_json::from_value(binding_json).unwrap();
+    role.validate().unwrap();
+    binding.validate().unwrap();
+    let meta = |name: &str| ObjectMeta {
+        name: name.into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        role,
+        Role {
+            metadata: meta("reader"),
+            spec: RoleSpec {
+                rules: vec![
+                    Rule {
+                        verbs: vec![Verb::Get, Verb::List],
+                        kinds: vec![PolicyKind::Pod],
+                        scope: Scope::All,
+                        history: true,
+                    },
+                    Rule {
+                        verbs: vec![Verb::Get],
+                        kinds: vec![PolicyKind::Pod, PolicyKind::Deployment],
+                        scope: Scope::Names(vec!["web".into(), "db".into()]),
+                        history: false,
+                    },
+                    Rule {
+                        verbs: vec![Verb::Status, Verb::Logs],
+                        kinds: vec![PolicyKind::Pod],
+                        scope: Scope::SelfScope,
+                        history: false,
+                    },
+                    Rule {
+                        verbs: vec![Verb::Plan, Verb::Audit],
+                        kinds: vec![],
+                        scope: Scope::All,
+                        history: false,
+                    },
+                ],
+            },
+        }
+    );
+    assert_eq!(
+        binding,
+        Binding {
+            metadata: meta("alice-reader"),
+            spec: BindingSpec {
+                subject: Subject::Exact("alice".into()),
+                roles: vec!["reader".into()],
+            },
+        }
+    );
+
+    // Omissions: rules, kinds and history are serde-default and may be left out.
+    let min = eval(
+        r#"
+role = Role {metadata = ObjectMeta {name = "empty"}, spec = RoleSpec {}}
+planner = Role {
+    metadata = ObjectMeta {name = "planner"}
+    spec = RoleSpec {rules = [Rule {verbs = ["plan"], scope = "all"}]}
+}
+"#,
+    )
+    .unwrap_or_else(|e| panic!("minimal Role manifests must evaluate: {e}"));
+    let empty: Role = serde_json::from_value(object(&min, "role", "Role")).unwrap();
+    empty.validate().unwrap();
+    assert!(empty.spec.rules.is_empty());
+    let planner: Role = serde_json::from_value(object(&min, "planner", "Role")).unwrap();
+    planner.validate().unwrap();
+    assert_eq!(planner.spec.rules[0].kinds, Vec::<PolicyKind>::new());
+    assert!(!planner.spec.rules[0].history);
+
+    // A pattern subject parses as JSON but is rejected on a stored write;
+    // the KCL schema must not let a manifest declare one at all.
+    let seeded: Binding = serde_json::from_value(serde_json::json!({
+        "metadata": {"name": "nodes"},
+        "spec": {"subject": "node-*", "roles": ["node"]},
+    }))
+    .unwrap();
+    assert!(
+        seeded.validate().is_err(),
+        "pattern subject must not validate"
+    );
+
+    let invalid: Vec<(&str, String)> = vec![
+        (
+            "pattern subject",
+            patch(RBAC, r#"subject = "alice""#, r#"subject = "node-*""#),
+        ),
+        (
+            "star subject",
+            patch(RBAC, r#"subject = "alice""#, r#"subject = "al*ce""#),
+        ),
+        (
+            "empty subject",
+            patch(RBAC, r#"subject = "alice""#, r#"subject = """#),
+        ),
+        (
+            "empty roles",
+            patch(RBAC, r#"roles = ["reader"]"#, "roles = []"),
+        ),
+        ("omitted roles", patch(RBAC, r#", roles = ["reader"]"#, "")),
+        (
+            "empty verbs",
+            patch(RBAC, r#"verbs = ["get", "list"]"#, "verbs = []"),
+        ),
+        (
+            "bogus verb",
+            patch(RBAC, r#"verbs = ["get", "list"]"#, r#"verbs = ["bogus"]"#),
+        ),
+        (
+            "bogus kind",
+            patch(
+                RBAC,
+                r#"kinds = ["Pod"], scope = "all""#,
+                r#"kinds = ["Bogus"], scope = "all""#,
+            ),
+        ),
+        (
+            "bogus scope word",
+            patch(RBAC, r#"scope = "self""#, r#"scope = "bogus""#),
+        ),
+        (
+            "empty scope names",
+            patch(RBAC, r#"names = ["web", "db"]"#, "names = []"),
+        ),
+        (
+            "kind Role on a Binding",
+            patch(
+                RBAC,
+                "binding = Binding {",
+                "binding = Binding {\n    kind = \"Role\"",
+            ),
+        ),
+    ];
+    for (what, manifest) in &invalid {
+        assert!(eval(manifest).is_err(), "{what}: must fail KCL evaluation");
+    }
+}

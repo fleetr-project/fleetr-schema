@@ -242,3 +242,48 @@ schema VolumeClaim:
     kind: "VolumeClaim" = "VolumeClaim"
     metadata: ObjectMeta
     spec: VolumeClaimSpec
+
+type Verb = "get" | "list" | "watch" | "create" | "update" | "delete" | "status" | "bind" | "logs" | "plan" | "audit"
+
+type PolicyKind = "Node" | "Pod" | "Deployment" | "Service" | "Ingress" | "Lease" | "Volume" | "VolumeClaim" | "Role" | "Binding"
+
+schema ScopeNames:
+    names: [str]
+
+    check:
+        len(names) > 0
+
+type Scope = "all" | "self" | ScopeNames
+
+schema Rule:
+    verbs: [Verb]
+    kinds?: [PolicyKind]
+    scope: Scope
+    history?: bool
+
+    check:
+        len(verbs) > 0
+
+schema RoleSpec:
+    rules?: [Rule]
+
+schema Role:
+    kind: "Role" = "Role"
+    metadata: ObjectMeta
+    spec: RoleSpec
+
+type Subject = str
+
+schema BindingSpec:
+    subject: Subject
+    roles?: [str]
+
+    check:
+        len(roles) > 0
+        len(subject) > 0
+        "*" not in subject
+
+schema Binding:
+    kind: "Binding" = "Binding"
+    metadata: ObjectMeta
+    spec: BindingSpec
