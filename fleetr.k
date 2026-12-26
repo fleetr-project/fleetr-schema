@@ -139,10 +139,17 @@ schema DeploymentSpec:
 schema DeploymentStatus:
     replicas?: int
     readyReplicas?: int
+    scaledToZero?: bool
+    scaledToZeroSinceMs?: int
+    awakeSinceMs?: int
+    wakeReadySinceMs?: int
 
     check:
         replicas >= 0 if replicas
         readyReplicas >= 0 if readyReplicas
+        scaledToZeroSinceMs >= 0 if scaledToZeroSinceMs
+        awakeSinceMs >= 0 if awakeSinceMs
+        wakeReadySinceMs >= 0 if wakeReadySinceMs
 
 schema Deployment:
     kind: "Deployment" = "Deployment"
