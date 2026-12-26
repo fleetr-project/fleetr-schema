@@ -12,8 +12,9 @@ use fleetr_api::types::{
     AccessMode, Binding, BindingSpec, Condition, Container, ContainerStatus, Deployment,
     DeploymentSpec, DeploymentStatus, Endpoint, Ingress, IngressRule, IngressSpec, Kind, Node,
     NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec, PodStatus, PodTemplate, Probe,
-    Protocol, Resources, Role, RoleSpec, ScaleToZero, Service, ServicePort, ServiceSpec,
-    ServiceStatus, Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
+    Protocol, Resources, Role, RoleSpec, ScaleToZero, Service, ServiceActivity,
+    ServiceActivityReport, ServicePort, ServiceSpec, ServiceStatus, Volume, VolumeClaim,
+    VolumeClaimSpec, VolumeSpec,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_reflection::{
@@ -81,6 +82,11 @@ fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
         ("Service", omittable::<Service>()),
         ("ServiceSpec", omittable::<ServiceSpec>()),
         ("ServiceStatus", omittable::<ServiceStatus>()),
+        (
+            "ServiceActivityReport",
+            omittable::<ServiceActivityReport>(),
+        ),
+        ("ServiceActivity", omittable::<ServiceActivity>()),
         ("ServicePort", omittable::<ServicePort>()),
         ("Endpoint", omittable::<Endpoint>()),
         ("Ingress", omittable::<Ingress>()),
@@ -637,7 +643,9 @@ mod tests {
             "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n    volumeClaims?: [str]\n    hostNetwork?: bool\n\n    check:\n        len(containers) > 0\n",
             "    tcp?: ProbeTcp\n    http?: ProbeHttp\n    exec?: ProbeExec\n",
             "schema ContainerStatus:\n    name: str\n    restartCount?: int\n\n    check:\n        restartCount >= 0 if restartCount\n",
-            "schema NodeStatus:\n    ready?: bool\n    logAddress?: str\n    podCidr?: str\n",
+            "schema NodeStatus:\n    ready?: bool\n    logAddress?: str\n    podCidr?: str\n    address?: str\n    serviceActivity?: ServiceActivityReport\n",
+            "schema ServiceActivityReport:\n    reportedAtMs?: int\n    services?: {str:ServiceActivity}\n",
+            "schema ServiceActivity:\n    lastConnectionMs?: int\n    observedSinceMs?: int\n",
             "schema PodStatus:\n    phase?: PodPhase\n    ready?: bool\n    containerStatuses?: [ContainerStatus]\n    podIp?: str\n",
             "        cpuMillis >= 0\n",
             "schema ObjectMeta:\n    name: str\n    labels?: {str:str}\n    resourceVersion?: int\n    createRevision?: int\n    dependsOn?: [DependsOn]\n    owner?: OwnerRef\n",
