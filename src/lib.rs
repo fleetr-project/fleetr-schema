@@ -7,23 +7,24 @@
 //! serde still accepts it. The checked-in `fleetr.k` is compared with
 //! [`generate`] by a test, so the schema cannot drift from the types.
 
+use fleetr_api::policy::{PolicyKind, Rule, Scope, Subject, Verb};
 use fleetr_api::types::{
-    AccessMode, Condition, Container, ContainerStatus, Deployment, DeploymentSpec,
-    DeploymentStatus, Endpoint, Ingress, IngressRule, IngressSpec, Kind, Node, NodeSpec,
-    NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec, PodStatus, PodTemplate, Probe, Protocol,
-    Resources, ScaleToZero, Service, ServicePort, ServiceSpec, ServiceStatus, Volume, VolumeClaim,
-    VolumeClaimSpec, VolumeSpec,
+    AccessMode, Binding, BindingSpec, Condition, Container, ContainerStatus, Deployment,
+    DeploymentSpec, DeploymentStatus, Endpoint, Ingress, IngressRule, IngressSpec, Kind, Node,
+    NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec, PodStatus, PodTemplate, Probe,
+    Protocol, Resources, Role, RoleSpec, ScaleToZero, Service, ServicePort, ServiceSpec,
+    ServiceStatus, Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_reflection::{
-    ContainerFormat, Format, Named, Registry, Tracer, TracerConfig, VariantFormat,
+    ContainerFormat, Format, Named, Registry, Samples, Tracer, TracerConfig, VariantFormat,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 /// Top-level resources. Each gets a `kind` attribute so an evaluated manifest
 /// says which kind every object is (the canonical JSON itself has no `kind`).
-const ROOTS: [&str; 7] = [
+const ROOTS: [&str; 9] = [
     "Node",
     "Pod",
     "Deployment",
@@ -31,6 +32,8 @@ const ROOTS: [&str; 7] = [
     "Ingress",
     "Volume",
     "VolumeClaim",
+    "Role",
+    "Binding",
 ];
 
 /// Struct types without `Default`: every non-`Option` field is required.
@@ -91,6 +94,14 @@ fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
             "VolumeSpec",
             omittable_from::<VolumeSpec>(volume_spec_sample()),
         ),
+        ("Role", omittable::<Role>()),
+        ("RoleSpec", omittable::<RoleSpec>()),
+        ("Rule", omittable_from::<Rule>(rule_sample())),
+        ("Binding", omittable_from::<Binding>(binding_sample())),
+        (
+            "BindingSpec",
+            omittable_from::<BindingSpec>(binding_spec_sample()),
+        ),
     ])
 }
 
@@ -125,6 +136,41 @@ fn volume_claim_spec_sample() -> serde_json::Value {
     .expect("resource types serialize")
 }
 
+/// A valid `Rule` with every field set (the type has no `Default`).
+fn rule_sample() -> serde_json::Value {
+    serde_json::to_value(Rule {
+        verbs: vec![Verb::Get],
+        kinds: vec![PolicyKind::Pod],
+        scope: Scope::Names(vec!["web".into()]),
+        history: true,
+    })
+    .expect("resource types serialize")
+}
+
+/// A valid `BindingSpec` with every field set (the type has no `Default`).
+fn binding_spec_sample() -> serde_json::Value {
+    serde_json::to_value(BindingSpec {
+        subject: Subject::Exact("alice".into()),
+        roles: vec!["reader".into()],
+    })
+    .expect("resource types serialize")
+}
+
+/// A valid `Binding` with every field set (the type has no `Default`).
+fn binding_sample() -> serde_json::Value {
+    serde_json::to_value(Binding {
+        metadata: ObjectMeta {
+            name: "alice-reader".into(),
+            ..Default::default()
+        },
+        spec: BindingSpec {
+            subject: Subject::Exact("alice".into()),
+            roles: vec!["reader".into()],
+        },
+    })
+    .expect("resource types serialize")
+}
+
 fn registry() -> Registry {
     let mut tracer = Tracer::new(TracerConfig::default());
     // A nested enum is only traced one variant at a time; tracing it directly
@@ -143,6 +189,10 @@ fn registry() -> Registry {
     tracer
         .trace_simple_type::<Protocol>()
         .expect("trace Protocol");
+    tracer.trace_simple_type::<Verb>().expect("trace Verb");
+    tracer
+        .trace_simple_type::<PolicyKind>()
+        .expect("trace PolicyKind");
     tracer.trace_simple_type::<Node>().expect("trace Node");
     tracer.trace_simple_type::<Pod>().expect("trace Pod");
     tracer
@@ -158,6 +208,41 @@ fn registry() -> Registry {
     tracer
         .trace_simple_type::<VolumeClaim>()
         .expect("trace VolumeClaim");
+    // Role/Binding cannot be traced by deserialization: `Scope`'s untagged
+    // hand-written deserializer calls `deserialize_any`, which the tracer
+    // does not support. Trace sample values by serialization instead; the
+    // struct literals below fail to compile if fleetr-api adds a field, so
+    // the schema cannot silently drift. The sample rule uses scope `all`
+    // (a string); the `names` form is the hand-written `Scope` type above.
+    let mut samples = Samples::new();
+    tracer
+        .trace_value(
+            &mut samples,
+            &Role {
+                metadata: ObjectMeta::default(),
+                spec: RoleSpec {
+                    rules: vec![Rule {
+                        verbs: vec![Verb::Get],
+                        kinds: vec![PolicyKind::Pod],
+                        scope: Scope::All,
+                        history: true,
+                    }],
+                },
+            },
+        )
+        .expect("trace Role");
+    tracer
+        .trace_value(
+            &mut samples,
+            &Binding {
+                metadata: ObjectMeta::default(),
+                spec: BindingSpec {
+                    subject: Subject::Exact("alice".into()),
+                    roles: vec!["reader".into()],
+                },
+            },
+        )
+        .expect("trace Binding");
     tracer.registry().expect("all enum variants traced")
 }
 
@@ -176,6 +261,9 @@ pub fn generate() -> String {
     );
     for name in order {
         out.push('\n');
+        if let Some((_, def)) = FIELD_TYPE_DEFS.iter().find(|(before, _)| *before == name) {
+            out.push_str(def);
+        }
         match &reg[&name] {
             ContainerFormat::Struct(fields) => {
                 let optional = match omit.get(name.as_str()) {
@@ -276,7 +364,7 @@ const FIELD_CHECKS: [(&str, &str, &str); 5] = [
 /// fleetr-api rejects an empty exec command (`validate_probe`), an empty container list
 /// (`validate_pod_spec`), an empty Service selector or port list, and an empty Ingress
 /// rule list with `Reason::Empty`; an Ingress rule path must start with `/`.
-const EXTRA_CHECKS: [(&str, &str); 7] = [
+const EXTRA_CHECKS: [(&str, &str); 11] = [
     ("ProbeHttp", "path.startswith(\"/\")"),
     ("ProbeExec", "len(command) > 0"),
     ("PodSpec", "len(containers) > 0"),
@@ -284,6 +372,34 @@ const EXTRA_CHECKS: [(&str, &str); 7] = [
     ("ServiceSpec", "len(ports) > 0"),
     ("IngressSpec", "len(rules) > 0"),
     ("IngressRule", "path.startswith(\"/\") if path"),
+    // fleetr-api rejects a rule with no verbs, a binding with no roles, and
+    // an empty or pattern (`*`) subject on a stored write: pattern subjects
+    // exist only in the seeded system binding (docs/rbac.md section 1), so a
+    // manifest must not be able to declare one.
+    ("Rule", "len(verbs) > 0"),
+    ("BindingSpec", "len(roles) > 0"),
+    ("BindingSpec", "len(subject) > 0"),
+    ("BindingSpec", "\"*\" not in subject"),
+];
+
+/// Field types that replace the traced format. `Scope` and `Subject` have
+/// hand-written serde impls (a scope is `"all"`, `"self"`, or
+/// `{"names": [..]}`; a subject is a plain identity string), so tracing sees
+/// only a string and would lose the names form. Their KCL definitions are
+/// emitted by [`generate`] just before the first schema that uses them.
+const FIELD_TYPES: [(&str, &str, &str); 2] = [
+    ("Rule", "scope", "Scope"),
+    ("BindingSpec", "subject", "Subject"),
+];
+
+/// Hand-written KCL for the `Scope`/`Subject` field types, keyed by the
+/// schema before which each definition must appear.
+const FIELD_TYPE_DEFS: [(&str, &str); 2] = [
+    (
+        "Rule",
+        "schema ScopeNames:\n    names: [str]\n\n    check:\n        len(names) > 0\n\ntype Scope = \"all\" | \"self\" | ScopeNames\n\n",
+    ),
+    ("BindingSpec", "type Subject = str\n\n"),
 ];
 
 fn render_struct(
@@ -303,7 +419,14 @@ fn render_struct(
             Format::Option(inner) => (&**inner, true),
             other => (other, optional.contains(&f.name)),
         };
-        let (ty, mut range) = kcl_type(inner);
+        let (mut ty, mut range) = kcl_type(inner);
+        if let Some((_, _, t)) = FIELD_TYPES
+            .iter()
+            .find(|(s, field, _)| *s == name && *field == f.name)
+        {
+            ty = t.to_string();
+            range = None;
+        }
         if let Some((_, _, r)) = FIELD_CHECKS
             .iter()
             .find(|(s, field, _)| *s == name && *field == f.name)
@@ -529,6 +652,47 @@ mod tests {
         assert!(pos("type Kind") < pos("kind: Kind"));
         assert!(pos("schema ContainerStatus:") < pos("containerStatuses?: [ContainerStatus]"));
         assert_eq!(k.matches("schema Resources:").count(), 1, "defined once");
+    }
+
+    #[test]
+    fn rbac_schema_shapes() {
+        let k = generate();
+        for want in [
+            "type Verb = \"get\" | \"list\" | \"watch\" | \"create\" | \"update\" | \"delete\" | \"status\" | \"bind\" | \"logs\" | \"plan\" | \"audit\"\n",
+            "type PolicyKind = \"Node\" | \"Pod\" | \"Deployment\" | \"Service\" | \"Ingress\" | \"Lease\" | \"Volume\" | \"VolumeClaim\" | \"Role\" | \"Binding\"\n",
+            "schema ScopeNames:\n    names: [str]\n\n    check:\n        len(names) > 0\n",
+            "type Scope = \"all\" | \"self\" | ScopeNames\n",
+            "schema Rule:\n    verbs: [Verb]\n    kinds?: [PolicyKind]\n    scope: Scope\n    history?: bool\n\n    check:\n        len(verbs) > 0\n",
+            "schema RoleSpec:\n    rules?: [Rule]\n",
+            "schema Role:\n    kind: \"Role\" = \"Role\"\n    metadata: ObjectMeta\n    spec: RoleSpec\n",
+            "type Subject = str\n",
+            "schema BindingSpec:\n    subject: Subject\n    roles?: [str]\n\n    check:\n        len(roles) > 0\n        len(subject) > 0\n        \"*\" not in subject\n",
+            "schema Binding:\n    kind: \"Binding\" = \"Binding\"\n    metadata: ObjectMeta\n    spec: BindingSpec\n",
+        ] {
+            assert!(k.contains(want), "missing {want:?} in:\n{k}");
+        }
+        // Every schema is defined before it is referenced.
+        let pos = |s: &str| k.find(s).unwrap_or_else(|| panic!("{s}"));
+        assert!(pos("type Scope =") < pos("scope: Scope"));
+        assert!(pos("schema Rule:") < pos("rules?: [Rule]"));
+        assert!(pos("type Subject =") < pos("subject: Subject"));
+        assert_eq!(k.matches("schema Rule:").count(), 1, "defined once");
+        // Omittable follows the serde defaults: kinds/history/rules/roles may
+        // be absent, verbs/scope/subject/metadata/spec may not.
+        assert_eq!(
+            omittable_from::<Rule>(rule_sample()),
+            BTreeSet::from(["kinds".to_string(), "history".to_string()])
+        );
+        assert_eq!(
+            omittable::<RoleSpec>(),
+            BTreeSet::from(["rules".to_string()])
+        );
+        assert_eq!(omittable::<Role>(), BTreeSet::new());
+        assert_eq!(
+            omittable_from::<BindingSpec>(binding_spec_sample()),
+            BTreeSet::from(["roles".to_string()])
+        );
+        assert_eq!(omittable_from::<Binding>(binding_sample()), BTreeSet::new());
     }
 
     #[test]
