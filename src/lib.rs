@@ -11,7 +11,7 @@ use fleetr_api::types::{
     AccessMode, Condition, Container, ContainerStatus, Deployment, DeploymentSpec,
     DeploymentStatus, Endpoint, Ingress, IngressRule, IngressSpec, Kind, Node, NodeSpec,
     NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec, PodStatus, PodTemplate, Probe, Protocol,
-    Resources, Service, ServicePort, ServiceSpec, ServiceStatus, Volume, VolumeClaim,
+    Resources, ScaleToZero, Service, ServicePort, ServiceSpec, ServiceStatus, Volume, VolumeClaim,
     VolumeClaimSpec, VolumeSpec,
 };
 use serde::{de::DeserializeOwned, Serialize};
@@ -71,6 +71,10 @@ fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
         ("PodStatus", omittable::<PodStatus>()),
         ("PodTemplate", omittable::<PodTemplate>()),
         ("Resources", omittable::<Resources>()),
+        (
+            "ScaleToZero",
+            omittable_from::<ScaleToZero>(scale_to_zero_sample()),
+        ),
         ("Service", omittable::<Service>()),
         ("ServiceSpec", omittable::<ServiceSpec>()),
         ("ServiceStatus", omittable::<ServiceStatus>()),
@@ -91,6 +95,16 @@ fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
 }
 
 /// A valid `VolumeSpec` with every field set (the types have no `Default`).
+/// A valid `ScaleToZero` with every field set (the type has no `Default`:
+/// `idleAfterSeconds` is required when the block is present).
+fn scale_to_zero_sample() -> serde_json::Value {
+    serde_json::to_value(ScaleToZero {
+        idle_after_seconds: 300,
+        wake_replicas: 1,
+    })
+    .expect("resource types serialize")
+}
+
 fn volume_spec_sample() -> serde_json::Value {
     serde_json::to_value(VolumeSpec {
         size_bytes: 1,
@@ -381,7 +395,16 @@ mod tests {
             "owner",
         ];
         assert_eq!(o, want.iter().map(|s| s.to_string()).collect());
-        assert!(omittable::<DeploymentSpec>().is_empty());
+        // scaleToZero is serde-default (absent = disabled); inside the
+        // block only wakeReplicas may be omitted (fleetr-api#81).
+        assert_eq!(
+            omittable::<DeploymentSpec>(),
+            BTreeSet::from(["scaleToZero".to_string()])
+        );
+        assert_eq!(
+            omittable_from::<ScaleToZero>(scale_to_zero_sample()),
+            BTreeSet::from(["wakeReplicas".to_string()])
+        );
         // containerStatuses is serde-default, so it stays optional in the schema;
         // ContainerStatus.name is required, restartCount may be omitted.
         assert_eq!(
@@ -477,7 +500,9 @@ mod tests {
     fn schema_shapes() {
         let k = generate();
         for want in [
-            "type Kind = \"Node\" | \"Pod\" | \"Deployment\" | \"Service\" | \"Ingress\" | \"Lease\" | \"Volume\" | \"VolumeClaim\"\n",
+            "type Kind = \"Node\" | \"Pod\" | \"Deployment\" | \"Service\" | \"Ingress\" | \"Lease\" | \"Volume\" | \"VolumeClaim\" | \"Role\" | \"Binding\"\n",
+            "schema ScaleToZero:\n    idleAfterSeconds: int\n    wakeReplicas?: int\n",
+            "    scaleToZero?: ScaleToZero\n",
             "schema DependsOn:\n    kind: Kind\n    name: str\n    condition: Condition\n",
             "schema Deployment:\n    kind: \"Deployment\" = \"Deployment\"\n    metadata: ObjectMeta\n    spec: DeploymentSpec\n    status?: DeploymentStatus\n",
             "    replicas: int\n    selector: {str:str}\n",
