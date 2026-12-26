@@ -42,11 +42,27 @@ schema NodeSpec:
     capacity: Resources
     unschedulable?: bool
 
+schema ServiceActivity:
+    lastConnectionMs?: int
+    observedSinceMs?: int
+
+    check:
+        lastConnectionMs >= 0 if lastConnectionMs
+        observedSinceMs >= 0 if observedSinceMs
+
+schema ServiceActivityReport:
+    reportedAtMs?: int
+    services?: {str:ServiceActivity}
+
+    check:
+        reportedAtMs >= 0 if reportedAtMs
+
 schema NodeStatus:
     ready?: bool
     logAddress?: str
     podCidr?: str
     address?: str
+    serviceActivity?: ServiceActivityReport
 
 schema Node:
     kind: "Node" = "Node"
