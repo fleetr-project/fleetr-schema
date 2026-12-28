@@ -11,8 +11,8 @@ use fleetr_api::policy::{PolicyKind, Rule, Scope, Subject, Verb};
 use fleetr_api::types::{
     AccessMode, Binding, BindingSpec, Condition, Container, ContainerStatus, Deployment,
     DeploymentSpec, DeploymentStatus, Endpoint, Ingress, IngressRule, IngressSpec, Kind, Node,
-    NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec, PodStatus, PodTemplate, Probe,
-    Protocol, Resources, Role, RoleSpec, ScaleToZero, Service, ServiceActivity,
+    NodeConditionsReport, NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec, PodStatus,
+    PodTemplate, Probe, Protocol, Resources, Role, RoleSpec, ScaleToZero, Service, ServiceActivity,
     ServiceActivityReport, ServicePort, ServiceSpec, ServiceStatus, Volume, VolumeClaim,
     VolumeClaimSpec, VolumeSpec,
 };
@@ -69,6 +69,7 @@ fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
         ("Node", omittable::<Node>()),
         ("NodeSpec", omittable::<NodeSpec>()),
         ("NodeStatus", omittable::<NodeStatus>()),
+        ("NodeConditionsReport", omittable::<NodeConditionsReport>()),
         ("ObjectMeta", omittable::<ObjectMeta>()),
         ("Pod", omittable::<Pod>()),
         ("PodSpec", omittable::<PodSpec>()),
@@ -666,7 +667,7 @@ mod tests {
     fn rbac_schema_shapes() {
         let k = generate();
         for want in [
-            "type Verb = \"get\" | \"list\" | \"watch\" | \"create\" | \"update\" | \"delete\" | \"status\" | \"bind\" | \"logs\" | \"plan\" | \"audit\"\n",
+            "type Verb = \"get\" | \"list\" | \"watch\" | \"create\" | \"update\" | \"delete\" | \"status\" | \"bind\" | \"logs\" | \"plan\" | \"audit\" | \"metrics\"\n",
             "type PolicyKind = \"Node\" | \"Pod\" | \"Deployment\" | \"Service\" | \"Ingress\" | \"Lease\" | \"Volume\" | \"VolumeClaim\" | \"Role\" | \"Binding\"\n",
             "schema ScopeNames:\n    names: [str]\n\n    check:\n        len(names) > 0\n",
             "type Scope = \"all\" | \"self\" | ScopeNames\n",

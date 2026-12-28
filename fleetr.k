@@ -57,12 +57,23 @@ schema ServiceActivityReport:
     check:
         reportedAtMs >= 0 if reportedAtMs
 
+schema NodeConditionsReport:
+    reportedAtMs?: int
+    diskErrorSinceMs?: int
+    memoryPressureSinceMs?: int
+
+    check:
+        reportedAtMs >= 0 if reportedAtMs
+        diskErrorSinceMs >= 0 if diskErrorSinceMs
+        memoryPressureSinceMs >= 0 if memoryPressureSinceMs
+
 schema NodeStatus:
     ready?: bool
     logAddress?: str
     podCidr?: str
     address?: str
     serviceActivity?: ServiceActivityReport
+    conditions?: NodeConditionsReport
 
 schema Node:
     kind: "Node" = "Node"
@@ -259,7 +270,7 @@ schema VolumeClaim:
     metadata: ObjectMeta
     spec: VolumeClaimSpec
 
-type Verb = "get" | "list" | "watch" | "create" | "update" | "delete" | "status" | "bind" | "logs" | "plan" | "audit"
+type Verb = "get" | "list" | "watch" | "create" | "update" | "delete" | "status" | "bind" | "logs" | "plan" | "audit" | "metrics"
 
 type PolicyKind = "Node" | "Pod" | "Deployment" | "Service" | "Ingress" | "Lease" | "Volume" | "VolumeClaim" | "Role" | "Binding"
 
