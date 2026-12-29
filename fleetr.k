@@ -118,12 +118,15 @@ schema Container:
     readiness?: Probe
     liveness?: Probe
 
+type RestartPolicy = "Always" | "OnFailure" | "Never"
+
 schema PodSpec:
     containers: [Container]
     nodeName?: str
     nodeSelector?: {str:str}
     volumeClaims?: [str]
     hostNetwork?: bool
+    restartPolicy?: RestartPolicy
 
     check:
         len(containers) > 0

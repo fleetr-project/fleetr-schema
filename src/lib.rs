@@ -12,9 +12,9 @@ use fleetr_api::types::{
     AccessMode, AnalysisSpec, Binding, BindingSpec, Condition, Container, ContainerStatus,
     Deployment, DeploymentSpec, DeploymentStatus, Endpoint, Ingress, IngressRule, IngressSpec,
     Kind, Node, NodeConditionsReport, NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec,
-    PodStatus, PodTemplate, Probe, Protocol, Resources, Role, RoleSpec, RolloutSpec, ScaleToZero,
-    Service, ServiceActivity, ServiceActivityReport, ServicePort, ServiceSpec, ServiceStatus,
-    Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
+    PodStatus, PodTemplate, Probe, Protocol, Resources, RestartPolicy, Role, RoleSpec, RolloutSpec,
+    ScaleToZero, Service, ServiceActivity, ServiceActivityReport, ServicePort, ServiceSpec,
+    ServiceStatus, Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_reflection::{
@@ -191,6 +191,9 @@ fn registry() -> Registry {
     tracer
         .trace_simple_type::<PodPhase>()
         .expect("trace PodPhase");
+    tracer
+        .trace_simple_type::<RestartPolicy>()
+        .expect("trace RestartPolicy");
     tracer.trace_simple_type::<Probe>().expect("trace Probe");
     tracer
         .trace_simple_type::<AccessMode>()
@@ -566,7 +569,8 @@ mod tests {
                 "nodeName".to_string(),
                 "nodeSelector".to_string(),
                 "volumeClaims".to_string(),
-                "hostNetwork".to_string()
+                "hostNetwork".to_string(),
+                "restartPolicy".to_string()
             ])
         );
         // Volume kinds: sizeBytes and accessMode are required, the rest may be omitted.
@@ -651,7 +655,8 @@ mod tests {
             "schema ProbeTcp:\n    port: int\n\n    check:\n        1 <= port <= 65535\n",
             "schema ProbeHttp:\n    path: str\n    port: int\n\n    check:\n        1 <= port <= 65535\n        path.startswith(\"/\")\n",
             "schema ProbeExec:\n    command: [str]\n\n    check:\n        len(command) > 0\n",
-            "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n    volumeClaims?: [str]\n    hostNetwork?: bool\n\n    check:\n        len(containers) > 0\n",
+            "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n    volumeClaims?: [str]\n    hostNetwork?: bool\n    restartPolicy?: RestartPolicy\n\n    check:\n        len(containers) > 0\n",
+            "type RestartPolicy = \"Always\" | \"OnFailure\" | \"Never\"\n",
             "    tcp?: ProbeTcp\n    http?: ProbeHttp\n    exec?: ProbeExec\n",
             "schema ContainerStatus:\n    name: str\n    restartCount?: int\n\n    check:\n        restartCount >= 0 if restartCount\n",
             "schema NodeStatus:\n    ready?: bool\n    logAddress?: str\n    podCidr?: str\n    address?: str\n    serviceActivity?: ServiceActivityReport\n",
