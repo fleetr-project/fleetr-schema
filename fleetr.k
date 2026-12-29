@@ -157,11 +157,21 @@ schema ScaleToZero:
     idleAfterSeconds: int
     wakeReplicas?: int
 
+schema AnalysisSpec:
+    indicator: str
+    threshold: float
+    windowMs: int
+    minSamples: int
+
+schema RolloutSpec:
+    analysis?: AnalysisSpec
+
 schema DeploymentSpec:
     replicas: int
     selector: {str:str}
     template: PodTemplate
     scaleToZero?: ScaleToZero
+    rollout?: RolloutSpec
 
 schema DeploymentStatus:
     replicas?: int

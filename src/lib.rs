@@ -9,12 +9,12 @@
 
 use fleetr_api::policy::{PolicyKind, Rule, Scope, Subject, Verb};
 use fleetr_api::types::{
-    AccessMode, Binding, BindingSpec, Condition, Container, ContainerStatus, Deployment,
-    DeploymentSpec, DeploymentStatus, Endpoint, Ingress, IngressRule, IngressSpec, Kind, Node,
-    NodeConditionsReport, NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec, PodStatus,
-    PodTemplate, Probe, Protocol, Resources, Role, RoleSpec, ScaleToZero, Service, ServiceActivity,
-    ServiceActivityReport, ServicePort, ServiceSpec, ServiceStatus, Volume, VolumeClaim,
-    VolumeClaimSpec, VolumeSpec,
+    AccessMode, AnalysisSpec, Binding, BindingSpec, Condition, Container, ContainerStatus,
+    Deployment, DeploymentSpec, DeploymentStatus, Endpoint, Ingress, IngressRule, IngressSpec,
+    Kind, Node, NodeConditionsReport, NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec,
+    PodStatus, PodTemplate, Probe, Protocol, Resources, Role, RoleSpec, RolloutSpec, ScaleToZero,
+    Service, ServiceActivity, ServiceActivityReport, ServicePort, ServiceSpec, ServiceStatus,
+    Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_reflection::{
@@ -61,6 +61,7 @@ fn omittable_from<T: DeserializeOwned>(full: serde_json::Value) -> BTreeSet<Stri
 /// Omittable fields per struct name, for every struct that has `Default`.
 fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
     BTreeMap::from([
+        ("AnalysisSpec", omittable::<AnalysisSpec>()),
         ("Container", omittable::<Container>()),
         ("ContainerStatus", omittable::<ContainerStatus>()),
         ("Deployment", omittable::<Deployment>()),
@@ -76,6 +77,7 @@ fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
         ("PodStatus", omittable::<PodStatus>()),
         ("PodTemplate", omittable::<PodTemplate>()),
         ("Resources", omittable::<Resources>()),
+        ("RolloutSpec", omittable::<RolloutSpec>()),
         (
             "ScaleToZero",
             omittable_from::<ScaleToZero>(scale_to_zero_sample()),
@@ -330,6 +332,7 @@ fn kcl_type(f: &Format) -> (String, Option<&'static str>) {
     match f {
         Format::Str => ("str".into(), None),
         Format::Bool => ("bool".into(), None),
+        Format::F32 | Format::F64 => ("float".into(), None),
         Format::I8 | Format::I16 | Format::I32 | Format::I64 => ("int".into(), None),
         Format::U8 => ("int".into(), Some("0 <= {} <= 255")),
         Format::U16 => ("int".into(), Some("0 <= {} <= 65535")),
@@ -525,12 +528,19 @@ mod tests {
             "owner",
         ];
         assert_eq!(o, want.iter().map(|s| s.to_string()).collect());
-        // scaleToZero is serde-default (absent = disabled); inside the
-        // block only wakeReplicas may be omitted (fleetr-api#81).
+        // scaleToZero and rollout are serde-default (absent = disabled);
+        // inside scaleToZero only wakeReplicas may be omitted
+        // (fleetr-api#81), inside rollout only analysis (fleetr-api#108),
+        // and every analysis field is required when the rule is present.
         assert_eq!(
             omittable::<DeploymentSpec>(),
-            BTreeSet::from(["scaleToZero".to_string()])
+            BTreeSet::from(["rollout".to_string(), "scaleToZero".to_string()])
         );
+        assert_eq!(
+            omittable::<RolloutSpec>(),
+            BTreeSet::from(["analysis".to_string()])
+        );
+        assert_eq!(omittable::<AnalysisSpec>(), BTreeSet::new());
         assert_eq!(
             omittable_from::<ScaleToZero>(scale_to_zero_sample()),
             BTreeSet::from(["wakeReplicas".to_string()])
