@@ -12,9 +12,10 @@ use fleetr_api::types::{
     AccessMode, AnalysisSpec, Binding, BindingSpec, Condition, Container, ContainerStatus,
     Deployment, DeploymentSpec, DeploymentStatus, Endpoint, Ingress, IngressRule, IngressSpec,
     Kind, Node, NodeConditionsReport, NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec,
-    PodStatus, PodTemplate, Probe, Protocol, Resources, RestartPolicy, Role, RoleSpec, RolloutSpec,
-    ScaleToZero, Service, ServiceActivity, ServiceActivityReport, ServicePort, ServiceSpec,
-    ServiceStatus, Volume, VolumeClaim, VolumeClaimSpec, VolumeSpec,
+    PodStatus, PodTemplate, Probe, Protocol, ReplicaSyncState, Resources, RestartPolicy, Role,
+    RoleSpec, RolloutSpec, ScaleToZero, Service, ServiceActivity, ServiceActivityReport,
+    ServicePort, ServiceSpec, ServiceStatus, Volume, VolumeClaim, VolumeClaimSpec,
+    VolumeReplicaStatus, VolumeSpec, VolumeStatus,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_reflection::{
@@ -38,7 +39,7 @@ const ROOTS: [&str; 9] = [
 ];
 
 /// Struct types without `Default`: every non-`Option` field is required.
-const NO_DEFAULT: [&str; 4] = ["DependsOn", "OwnerRef", "Volume", "VolumeClaim"];
+const NO_DEFAULT: [&str; 3] = ["DependsOn", "OwnerRef", "VolumeClaim"];
 
 /// Fields of `T` that serde accepts being absent.
 fn omittable<T: Default + Serialize + DeserializeOwned>() -> BTreeSet<String> {
@@ -103,6 +104,9 @@ fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
             "VolumeSpec",
             omittable_from::<VolumeSpec>(volume_spec_sample()),
         ),
+        ("Volume", omittable_from::<Volume>(volume_sample())),
+        ("VolumeStatus", omittable::<VolumeStatus>()),
+        ("VolumeReplicaStatus", omittable::<VolumeReplicaStatus>()),
         ("Role", omittable::<Role>()),
         ("RoleSpec", omittable::<RoleSpec>()),
         ("Rule", omittable_from::<Rule>(rule_sample())),
@@ -121,6 +125,22 @@ fn scale_to_zero_sample() -> serde_json::Value {
     serde_json::to_value(ScaleToZero {
         idle_after_seconds: 300,
         wake_replicas: 1,
+    })
+    .expect("resource types serialize")
+}
+
+/// A valid `Volume` with every field set (the type has no `Default`:
+/// `spec` is required, `status` is serde-default).
+fn volume_sample() -> serde_json::Value {
+    serde_json::to_value(Volume {
+        metadata: ObjectMeta::default(),
+        spec: VolumeSpec {
+            size_bytes: 1,
+            replicas: 3,
+            access_mode: AccessMode::ReadWriteOnce,
+            nodes: None,
+        },
+        status: VolumeStatus::default(),
     })
     .expect("resource types serialize")
 }
@@ -198,6 +218,9 @@ fn registry() -> Registry {
     tracer
         .trace_simple_type::<AccessMode>()
         .expect("trace AccessMode");
+    tracer
+        .trace_simple_type::<ReplicaSyncState>()
+        .expect("trace ReplicaSyncState");
     tracer
         .trace_simple_type::<Protocol>()
         .expect("trace Protocol");
@@ -527,6 +550,7 @@ mod tests {
             "labels",
             "resourceVersion",
             "createRevision",
+            "uid",
             "dependsOn",
             "owner",
         ];
@@ -591,7 +615,10 @@ mod tests {
             "type AccessMode = \"ReadWriteOnce\" | \"ReadWriteMany\"\n",
             "schema VolumeSpec:\n    sizeBytes: int\n    replicas?: int\n    accessMode: AccessMode\n    nodes?: [str]\n",
             "schema VolumeClaimSpec:\n    sizeBytes: int\n    accessMode: AccessMode\n    volumeName?: str\n",
-            "schema Volume:\n    kind: \"Volume\" = \"Volume\"\n",
+            "type ReplicaSyncState = \"CatchingUp\" | \"InSync\" | \"Diverged\"\n",
+            "schema VolumeReplicaStatus:\n    node: str\n    state?: ReplicaSyncState\n    generation?: int\n    corruptExtents?: int\n",
+            "schema VolumeStatus:\n    ready?: bool\n    replicas?: [VolumeReplicaStatus]\n",
+            "schema Volume:\n    kind: \"Volume\" = \"Volume\"\n    metadata: ObjectMeta\n    spec: VolumeSpec\n    status?: VolumeStatus\n",
             "schema VolumeClaim:\n    kind: \"VolumeClaim\" = \"VolumeClaim\"\n",
             "    volumeClaims?: [str]\n",
         ] {
@@ -652,9 +679,9 @@ mod tests {
             "    replicas: int\n    selector: {str:str}\n",
             "    command?: [str]\n    env?: {str:str}\n",
             "    readiness?: Probe\n",
-            "schema ProbeTcp:\n    port: int\n\n    check:\n        1 <= port <= 65535\n",
-            "schema ProbeHttp:\n    path: str\n    port: int\n\n    check:\n        1 <= port <= 65535\n        path.startswith(\"/\")\n",
-            "schema ProbeExec:\n    command: [str]\n\n    check:\n        len(command) > 0\n",
+            "schema ProbeTcp:\n    port: int\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        1 <= port <= 65535\n        periodMs >= 0 if periodMs\n        timeoutMs >= 0 if timeoutMs\n        successThreshold >= 0 if successThreshold\n        failureThreshold >= 0 if failureThreshold\n",
+            "schema ProbeHttp:\n    path: str\n    port: int\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        1 <= port <= 65535\n        periodMs >= 0 if periodMs\n        timeoutMs >= 0 if timeoutMs\n        successThreshold >= 0 if successThreshold\n        failureThreshold >= 0 if failureThreshold\n        path.startswith(\"/\")\n",
+            "schema ProbeExec:\n    command: [str]\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        periodMs >= 0 if periodMs\n        timeoutMs >= 0 if timeoutMs\n        successThreshold >= 0 if successThreshold\n        failureThreshold >= 0 if failureThreshold\n        len(command) > 0\n",
             "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n    volumeClaims?: [str]\n    hostNetwork?: bool\n    restartPolicy?: RestartPolicy\n\n    check:\n        len(containers) > 0\n",
             "type RestartPolicy = \"Always\" | \"OnFailure\" | \"Never\"\n",
             "    tcp?: ProbeTcp\n    http?: ProbeHttp\n    exec?: ProbeExec\n",
@@ -664,7 +691,7 @@ mod tests {
             "schema ServiceActivity:\n    lastConnectionMs?: int\n    observedSinceMs?: int\n",
             "schema PodStatus:\n    phase?: PodPhase\n    ready?: bool\n    containerStatuses?: [ContainerStatus]\n    podIp?: str\n",
             "        cpuMillis >= 0\n",
-            "schema ObjectMeta:\n    name: str\n    labels?: {str:str}\n    resourceVersion?: int\n    createRevision?: int\n    dependsOn?: [DependsOn]\n    owner?: OwnerRef\n",
+            "schema ObjectMeta:\n    name: str\n    labels?: {str:str}\n    resourceVersion?: int\n    createRevision?: int\n    uid?: str\n    dependsOn?: [DependsOn]\n    owner?: OwnerRef\n",
             "        resourceVersion >= 0 if resourceVersion\n        createRevision >= 0 if createRevision\n",
         ] {
             assert!(k.contains(want), "missing {want:?} in:\n{k}");
