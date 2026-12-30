@@ -23,6 +23,7 @@ schema ObjectMeta:
     labels?: {str:str}
     resourceVersion?: int
     createRevision?: int
+    uid?: str
     dependsOn?: [DependsOn]
     owner?: OwnerRef
 
@@ -83,22 +84,46 @@ schema Node:
 
 schema ProbeTcp:
     port: int
+    periodMs?: int
+    timeoutMs?: int
+    successThreshold?: int
+    failureThreshold?: int
 
     check:
         1 <= port <= 65535
+        periodMs >= 0 if periodMs
+        timeoutMs >= 0 if timeoutMs
+        successThreshold >= 0 if successThreshold
+        failureThreshold >= 0 if failureThreshold
 
 schema ProbeHttp:
     path: str
     port: int
+    periodMs?: int
+    timeoutMs?: int
+    successThreshold?: int
+    failureThreshold?: int
 
     check:
         1 <= port <= 65535
+        periodMs >= 0 if periodMs
+        timeoutMs >= 0 if timeoutMs
+        successThreshold >= 0 if successThreshold
+        failureThreshold >= 0 if failureThreshold
         path.startswith("/")
 
 schema ProbeExec:
     command: [str]
+    periodMs?: int
+    timeoutMs?: int
+    successThreshold?: int
+    failureThreshold?: int
 
     check:
+        periodMs >= 0 if periodMs
+        timeoutMs >= 0 if timeoutMs
+        successThreshold >= 0 if successThreshold
+        failureThreshold >= 0 if failureThreshold
         len(command) > 0
 
 schema Probe:
@@ -265,10 +290,27 @@ schema VolumeSpec:
         sizeBytes >= 0
         replicas >= 0 if replicas
 
+type ReplicaSyncState = "CatchingUp" | "InSync" | "Diverged"
+
+schema VolumeReplicaStatus:
+    node: str
+    state?: ReplicaSyncState
+    generation?: int
+    corruptExtents?: int
+
+    check:
+        generation >= 0 if generation
+        corruptExtents >= 0 if corruptExtents
+
+schema VolumeStatus:
+    ready?: bool
+    replicas?: [VolumeReplicaStatus]
+
 schema Volume:
     kind: "Volume" = "Volume"
     metadata: ObjectMeta
     spec: VolumeSpec
+    status?: VolumeStatus
 
 schema VolumeClaimSpec:
     sizeBytes: int
