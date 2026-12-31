@@ -544,6 +544,27 @@ mod tests {
     }
 
     #[test]
+    fn readme_names_every_kind() {
+        // The README once claimed three-kind coverage long after fleetr.k
+        // grew to ten kinds; pin it to the `Kind` literals so adding a kind
+        // without updating the README fails here.
+        let schema = include_str!("../fleetr.k");
+        let readme = include_str!("../README.md");
+        let kind_line = schema
+            .lines()
+            .find(|l| l.starts_with("type Kind = "))
+            .expect("fleetr.k has a Kind type");
+        let kinds: Vec<&str> = kind_line.split('"').skip(1).step_by(2).collect();
+        assert!(kinds.len() > 3, "Kind literals parsed: {kinds:?}");
+        for kind in kinds {
+            assert!(
+                readme.contains(kind),
+                "README.md does not name kind {kind} from fleetr.k"
+            );
+        }
+    }
+
+    #[test]
     fn omittable_follows_serde_defaults() {
         let o = omittable::<ObjectMeta>();
         let want = [
