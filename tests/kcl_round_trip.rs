@@ -588,3 +588,54 @@ planner = Role {
         assert!(eval(manifest).is_err(), "{what}: must fail KCL evaluation");
     }
 }
+
+#[test]
+fn dns_label_names_mirrored() {
+    use fleetr_api::types::is_dns_label;
+
+    let node_named = |name: &str| {
+        format!(
+            "node = Node {{metadata = ObjectMeta {{name = {name:?}}}, \
+             spec = NodeSpec {{capacity = Resources {{cpuMillis = 1, memoryBytes = 1}}}}}}"
+        )
+    };
+    let accepted = ["a", "a-b", "0", "a--b", "web-1", &"a".repeat(63)];
+    let rejected = ["", "-a", "a-", "A", "a_b", "a.b", "a b", &"a".repeat(64)];
+    // The schema must agree with fleetr-api's rule on every name here: in
+    // particular it must never reject a name the server accepts.
+    for name in accepted {
+        assert!(is_dns_label(name), "test bug: {name:?} must be a DNS label");
+        eval(&node_named(name))
+            .unwrap_or_else(|e| panic!("metadata.name {name:?} must evaluate: {e}"));
+    }
+    for name in rejected {
+        assert!(!is_dns_label(name), "test bug: {name:?} is a DNS label");
+        let err = eval(&node_named(name))
+            .expect_err(&format!("metadata.name {name:?} must fail evaluation"));
+        assert!(
+            err.contains("Check failed"),
+            "metadata.name {name:?} must fail the schema check, got: {err}"
+        );
+    }
+
+    // Reference names carry the same check: dependsOn and owner.
+    let with_refs = |depends: &str, owner: &str| {
+        format!(
+            "node = Node {{metadata = ObjectMeta {{name = \"n\", \
+             dependsOn = [DependsOn {{kind = \"Deployment\", name = {depends:?}, condition = \"Ready\"}}], \
+             owner = OwnerRef {{kind = \"Deployment\", name = {owner:?}, incarnation = 1}}}}, \
+             spec = NodeSpec {{capacity = Resources {{cpuMillis = 1, memoryBytes = 1}}}}}}"
+        )
+    };
+    eval(&with_refs("db", "web")).expect("valid reference names must evaluate");
+    for (what, manifest) in [
+        ("dependsOn name", with_refs("Db", "web")),
+        ("owner name", with_refs("db", "-web")),
+    ] {
+        let err = eval(&manifest).expect_err(&format!("invalid {what} must fail evaluation"));
+        assert!(
+            err.contains("Check failed"),
+            "invalid {what} must fail the schema check, got: {err}"
+        );
+    }
+}
