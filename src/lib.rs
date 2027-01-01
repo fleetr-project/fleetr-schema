@@ -421,7 +421,19 @@ const FIELD_CHECKS: [(&str, &str, &str); 5] = [
 /// bytes, so the value check adds one per code point at or above U+0080,
 /// U+0800 and U+10000 (counted by deleting the lower range with
 /// `regex.replace`); that sum is the exact UTF-8 byte length, so a non-ASCII
-/// value is accepted exactly when the server accepts it.
+/// value is accepted exactly when the server accepts it. The list-length and
+/// replica caps below mirror fleetr-api `src/types.rs` validation verbatim:
+/// `MAX_CONTAINERS` (64, `PodSpec.containers`, which a Deployment template
+/// also uses), `MAX_DEPENDS_ON` (64, `metadata.dependsOn`),
+/// `MAX_VOLUME_CLAIMS` (64, `PodSpec.volumeClaims`), `MAX_COMMAND_ARGS`
+/// (256, `Container.command` and the exec probe `command`; there is no
+/// separate args field), `MAX_SERVICE_PORTS` (64, `ServiceSpec.ports`),
+/// `MAX_INGRESS_RULES` (64, `IngressSpec.rules`), and `MAX_REPLICAS`
+/// (10000, `DeploymentSpec.replicas`, negative also rejected). Optional
+/// lists are guarded so an absent field passes, exactly as the server
+/// accepts absence. Status-side capped lists (containerStatuses,
+/// endpoints, Volume status replicas, rollback breach times, Node activity
+/// services) and the `Container.env` map cap are not mirrored here.
 const DNS_LABEL_CHECK: &str = "regex.match(name, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")";
 /// Value byte-length cap for one label/selector map field (see above).
 macro_rules! label_value_cap {
@@ -443,7 +455,7 @@ macro_rules! label_value_cap {
     };
 }
 
-const EXTRA_CHECKS: [(&str, &str); 29] = [
+const EXTRA_CHECKS: [(&str, &str); 37] = [
     ("ObjectMeta", DNS_LABEL_CHECK),
     ("OwnerRef", DNS_LABEL_CHECK),
     ("DependsOn", DNS_LABEL_CHECK),
@@ -505,6 +517,15 @@ const EXTRA_CHECKS: [(&str, &str); 29] = [
     ),
     ("ServiceSpec", "len(selector) <= 64"),
     ("ServiceSpec", label_value_cap!("selector", "")),
+    // List-length and replica caps (see above), guarded where optional.
+    ("ObjectMeta", "len(dependsOn) <= 64 if dependsOn"),
+    ("PodSpec", "len(containers) <= 64"),
+    ("PodSpec", "len(volumeClaims) <= 64 if volumeClaims"),
+    ("Container", "len(command) <= 256 if command"),
+    ("ProbeExec", "len(command) <= 256"),
+    ("ServiceSpec", "len(ports) <= 64"),
+    ("IngressSpec", "len(rules) <= 64"),
+    ("DeploymentSpec", "0 <= replicas <= 10000"),
 ];
 
 /// Field types that replace the traced format. `Scope` and `Subject` have
