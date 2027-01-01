@@ -830,3 +830,112 @@ fn label_map_caps_mirrored() {
         );
     }
 }
+
+#[test]
+fn list_and_replica_caps_mirrored() {
+    // fleetr-api caps list lengths and replicas in `src/types.rs`
+    // validation (MAX_CONTAINERS, MAX_DEPENDS_ON, MAX_VOLUME_CLAIMS,
+    // MAX_COMMAND_ARGS, MAX_SERVICE_PORTS, MAX_INGRESS_RULES,
+    // MAX_REPLICAS); the schema must accept exactly at each cap and
+    // reject one past it, so a wrong bound in either direction fails.
+    let list_of = |n: usize, item: &dyn Fn(usize) -> String| {
+        let items: Vec<String> = (0..n).map(item).collect();
+        format!("[{}]", items.join(", "))
+    };
+    let containers = |n: usize| {
+        list_of(n, &|i| {
+            format!("Container {{name = \"c{i}\", image = \"i\"}}")
+        })
+    };
+    let pod = |spec: String| {
+        format!("pod = Pod {{metadata = ObjectMeta {{name = \"p\"}}, spec = PodSpec {{{spec}}}}}")
+    };
+    let pod_containers = |n: usize| pod(format!("containers = {}", containers(n)));
+    let node_depends_on = |n: usize| {
+        let deps = list_of(n, &|i| {
+            format!("DependsOn {{kind = \"Pod\", name = \"d{i}\", condition = \"Ready\"}}")
+        });
+        format!(
+            "node = Node {{metadata = ObjectMeta {{name = \"n\", dependsOn = {deps}}}, \
+             spec = NodeSpec {{capacity = Resources {{cpuMillis = 1, memoryBytes = 1}}}}}}"
+        )
+    };
+    let pod_volume_claims = |n: usize| {
+        let claims = list_of(n, &|i| format!("\"v{i}\""));
+        pod(format!(
+            "containers = {}, volumeClaims = {claims}",
+            containers(1)
+        ))
+    };
+    let args = |n: usize| list_of(n, &|i| format!("\"a{i}\""));
+    let pod_command = |n: usize| {
+        pod(format!(
+            "containers = [Container {{name = \"c\", image = \"i\", command = {}}}]",
+            args(n)
+        ))
+    };
+    let pod_probe_command = |n: usize| {
+        pod(format!(
+            "containers = [Container {{name = \"c\", image = \"i\", \
+             readiness = Probe {{exec = ProbeExec {{command = {}}}}}}}]",
+            args(n)
+        ))
+    };
+    let service_ports = |n: usize| {
+        let ports = list_of(n, &|i| {
+            format!("ServicePort {{name = \"p{i}\", port = {}}}", i + 1)
+        });
+        format!(
+            "svc = Service {{metadata = ObjectMeta {{name = \"web\"}}, \
+             spec = ServiceSpec {{selector = {{app = \"web\"}}, ports = {ports}}}}}"
+        )
+    };
+    let ingress_rules = |n: usize| {
+        let rules = list_of(n, &|i| {
+            format!("IngressRule {{path = \"/r{i}\", backendService = \"web\"}}")
+        });
+        format!(
+            "ing = Ingress {{metadata = ObjectMeta {{name = \"web\"}}, \
+             spec = IngressSpec {{rules = {rules}}}}}"
+        )
+    };
+    let deployment_replicas = |replicas: i64| {
+        format!(
+            "deploy = Deployment {{metadata = ObjectMeta {{name = \"web\"}}, \
+             spec = DeploymentSpec {{replicas = {replicas}, selector = {{app = \"web\"}}, \
+             template = PodTemplate {{labels = {{app = \"web\"}}, \
+             spec = PodSpec {{containers = {}}}}}}}}}",
+            containers(1)
+        )
+    };
+    for (what, manifest) in [
+        ("64 containers", pod_containers(64)),
+        ("64 dependsOn entries", node_depends_on(64)),
+        ("64 volumeClaims", pod_volume_claims(64)),
+        ("256 container command args", pod_command(256)),
+        ("256 exec probe command args", pod_probe_command(256)),
+        ("64 Service ports", service_ports(64)),
+        ("64 Ingress rules", ingress_rules(64)),
+        ("10000 replicas", deployment_replicas(10000)),
+        ("0 replicas", deployment_replicas(0)),
+    ] {
+        eval(&manifest).unwrap_or_else(|e| panic!("{what} must evaluate: {e}"));
+    }
+    for (what, manifest) in [
+        ("65 containers", pod_containers(65)),
+        ("65 dependsOn entries", node_depends_on(65)),
+        ("65 volumeClaims", pod_volume_claims(65)),
+        ("257 container command args", pod_command(257)),
+        ("257 exec probe command args", pod_probe_command(257)),
+        ("65 Service ports", service_ports(65)),
+        ("65 Ingress rules", ingress_rules(65)),
+        ("10001 replicas", deployment_replicas(10001)),
+        ("-1 replicas", deployment_replicas(-1)),
+    ] {
+        let err = eval(&manifest).expect_err(&format!("{what} must fail evaluation"));
+        assert!(
+            err.contains("Check failed"),
+            "{what} must fail the schema check, got: {err}"
+        );
+    }
+}

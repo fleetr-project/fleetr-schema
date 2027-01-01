@@ -40,6 +40,7 @@ schema ObjectMeta:
         len([k for k in labels if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0 if labels
         len(labels) <= 64 if labels
         len([k for k in labels if len(labels[k]) + len(regex.replace(labels[k], "[\u0000-\u007f]", "")) + len(regex.replace(labels[k], "[\u0000-\u07ff]", "")) + len(regex.replace(labels[k], "[\u0000-\uffff]", "")) > 4096]) == 0 if labels
+        len(dependsOn) <= 64 if dependsOn
 
 schema Resources:
     cpuMillis: int
@@ -135,6 +136,7 @@ schema ProbeExec:
         successThreshold >= 0 if successThreshold
         failureThreshold >= 0 if failureThreshold
         len(command) > 0
+        len(command) <= 256
 
 schema Probe:
     tcp?: ProbeTcp
@@ -153,6 +155,9 @@ schema Container:
     readiness?: Probe
     liveness?: Probe
 
+    check:
+        len(command) <= 256 if command
+
 type RestartPolicy = "Always" | "OnFailure" | "Never"
 
 schema PodSpec:
@@ -168,6 +173,8 @@ schema PodSpec:
         len([k for k in nodeSelector if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0 if nodeSelector
         len(nodeSelector) <= 64 if nodeSelector
         len([k for k in nodeSelector if len(nodeSelector[k]) + len(regex.replace(nodeSelector[k], "[\u0000-\u007f]", "")) + len(regex.replace(nodeSelector[k], "[\u0000-\u07ff]", "")) + len(regex.replace(nodeSelector[k], "[\u0000-\uffff]", "")) > 4096]) == 0 if nodeSelector
+        len(containers) <= 64
+        len(volumeClaims) <= 64 if volumeClaims
 
 type PodPhase = "Pending" | "Running" | "Succeeded" | "Failed"
 
@@ -223,6 +230,7 @@ schema DeploymentSpec:
         len([k for k in selector if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0
         len(selector) <= 64
         len([k for k in selector if len(selector[k]) + len(regex.replace(selector[k], "[\u0000-\u007f]", "")) + len(regex.replace(selector[k], "[\u0000-\u07ff]", "")) + len(regex.replace(selector[k], "[\u0000-\uffff]", "")) > 4096]) == 0
+        0 <= replicas <= 10000
 
 schema DeploymentRollbackStatus:
     createRevision?: int
@@ -286,6 +294,7 @@ schema ServiceSpec:
         len([k for k in selector if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0
         len(selector) <= 64
         len([k for k in selector if len(selector[k]) + len(regex.replace(selector[k], "[\u0000-\u007f]", "")) + len(regex.replace(selector[k], "[\u0000-\u07ff]", "")) + len(regex.replace(selector[k], "[\u0000-\uffff]", "")) > 4096]) == 0
+        len(ports) <= 64
 
 schema Endpoint:
     pod: str
@@ -317,6 +326,7 @@ schema IngressSpec:
 
     check:
         len(rules) > 0
+        len(rules) <= 64
 
 schema Ingress:
     kind: "Ingress" = "Ingress"
