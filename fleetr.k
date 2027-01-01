@@ -38,6 +38,8 @@ schema ObjectMeta:
         createRevision >= 0 if createRevision
         regex.match(name, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
         len([k for k in labels if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0 if labels
+        len(labels) <= 64 if labels
+        len([k for k in labels if len(labels[k]) + len(regex.replace(labels[k], "[\u0000-\u007f]", "")) + len(regex.replace(labels[k], "[\u0000-\u07ff]", "")) + len(regex.replace(labels[k], "[\u0000-\uffff]", "")) > 4096]) == 0 if labels
 
 schema Resources:
     cpuMillis: int
@@ -164,6 +166,8 @@ schema PodSpec:
     check:
         len(containers) > 0
         len([k for k in nodeSelector if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0 if nodeSelector
+        len(nodeSelector) <= 64 if nodeSelector
+        len([k for k in nodeSelector if len(nodeSelector[k]) + len(regex.replace(nodeSelector[k], "[\u0000-\u007f]", "")) + len(regex.replace(nodeSelector[k], "[\u0000-\u07ff]", "")) + len(regex.replace(nodeSelector[k], "[\u0000-\uffff]", "")) > 4096]) == 0 if nodeSelector
 
 type PodPhase = "Pending" | "Running" | "Succeeded" | "Failed"
 
@@ -192,6 +196,8 @@ schema PodTemplate:
 
     check:
         len([k for k in labels if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0 if labels
+        len(labels) <= 64 if labels
+        len([k for k in labels if len(labels[k]) + len(regex.replace(labels[k], "[\u0000-\u007f]", "")) + len(regex.replace(labels[k], "[\u0000-\u07ff]", "")) + len(regex.replace(labels[k], "[\u0000-\uffff]", "")) > 4096]) == 0 if labels
 
 schema ScaleToZero:
     idleAfterSeconds: int
@@ -215,6 +221,8 @@ schema DeploymentSpec:
 
     check:
         len([k for k in selector if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0
+        len(selector) <= 64
+        len([k for k in selector if len(selector[k]) + len(regex.replace(selector[k], "[\u0000-\u007f]", "")) + len(regex.replace(selector[k], "[\u0000-\u07ff]", "")) + len(regex.replace(selector[k], "[\u0000-\uffff]", "")) > 4096]) == 0
 
 schema DeploymentRollbackStatus:
     createRevision?: int
@@ -276,6 +284,8 @@ schema ServiceSpec:
         len(selector) > 0
         len(ports) > 0
         len([k for k in selector if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0
+        len(selector) <= 64
+        len([k for k in selector if len(selector[k]) + len(regex.replace(selector[k], "[\u0000-\u007f]", "")) + len(regex.replace(selector[k], "[\u0000-\u07ff]", "")) + len(regex.replace(selector[k], "[\u0000-\uffff]", "")) > 4096]) == 0
 
 schema Endpoint:
     pod: str
