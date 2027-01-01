@@ -726,3 +726,107 @@ fn dns_label_keys_mirrored() {
         );
     }
 }
+
+#[test]
+fn label_map_caps_mirrored() {
+    // fleetr-api `validate_labels` caps every label/selector map at 64
+    // entries (`MAX_MAP_ENTRIES`) and each value at 4096 bytes
+    // (`MAX_STRING_LEN`); the schema must accept exactly at the caps and
+    // reject one past them. Values are counted in UTF-8 bytes, not code
+    // points, so the non-ASCII cases below fail on a plain `len(v)` check.
+    let map_of = |n: usize| {
+        let entries: Vec<String> = (0..n).map(|i| format!("k{i} = \"v\"")).collect();
+        format!("{{{}}}", entries.join(", "))
+    };
+    let node_with_labels = |labels: &str| {
+        format!(
+            "node = Node {{metadata = ObjectMeta {{name = \"n\", labels = {labels}}}, \
+             spec = NodeSpec {{capacity = Resources {{cpuMillis = 1, memoryBytes = 1}}}}}}"
+        )
+    };
+    let service = |selector: &str| {
+        format!(
+            "svc = Service {{metadata = ObjectMeta {{name = \"web\"}}, \
+             spec = ServiceSpec {{selector = {selector}, ports = [ServicePort {{name = \"http\", port = 80}}]}}}}"
+        )
+    };
+    for (what, manifest) in [
+        ("64 metadata labels", node_with_labels(&map_of(64))),
+        ("64 Service selector entries", service(&map_of(64))),
+        (
+            "4096-byte metadata label value",
+            node_with_labels(&format!("{{app = {:?}}}", "a".repeat(4096))),
+        ),
+        (
+            "4096-byte Service selector value",
+            service(&format!("{{app = {:?}}}", "a".repeat(4096))),
+        ),
+        // 2048 two-byte and 1024 four-byte code points are 4096 bytes.
+        (
+            "4096-byte non-ASCII label value",
+            node_with_labels(&format!("{{app = {:?}}}", "é".repeat(2048))),
+        ),
+        (
+            "4096-byte astral label value",
+            node_with_labels(&format!("{{app = {:?}}}", "😀".repeat(1024))),
+        ),
+    ] {
+        eval(&manifest).unwrap_or_else(|e| panic!("{what} must evaluate: {e}"));
+    }
+    let deployment = |selector: &str, template_labels: &str| {
+        format!(
+            "deploy = Deployment {{metadata = ObjectMeta {{name = \"web\"}}, \
+             spec = DeploymentSpec {{replicas = 1, selector = {selector}, \
+             template = PodTemplate {{labels = {template_labels}, \
+             spec = PodSpec {{containers = [Container {{name = \"app\", image = \"i\"}}]}}}}}}}}"
+        )
+    };
+    let pod_node_selector = |node_selector: &str| {
+        format!(
+            "pod = Pod {{metadata = ObjectMeta {{name = \"p\"}}, \
+             spec = PodSpec {{containers = [Container {{name = \"c\", image = \"i\"}}], \
+             nodeSelector = {node_selector}}}}}"
+        )
+    };
+    for (what, manifest) in [
+        ("65 metadata labels", node_with_labels(&map_of(65))),
+        ("65 Service selector entries", service(&map_of(65))),
+        (
+            "4097-byte metadata label value",
+            node_with_labels(&format!("{{app = {:?}}}", "a".repeat(4097))),
+        ),
+        (
+            "4097-byte Service selector value",
+            service(&format!("{{app = {:?}}}", "a".repeat(4097))),
+        ),
+        // 2049 two-byte code points are 4098 bytes but only 2049 code
+        // points: a code-point count would wrongly accept this.
+        (
+            "4098-byte non-ASCII label value",
+            node_with_labels(&format!("{{app = {:?}}}", "é".repeat(2049))),
+        ),
+        (
+            "4100-byte astral label value",
+            node_with_labels(&format!("{{app = {:?}}}", "😀".repeat(1025))),
+        ),
+        // The remaining maps `validate_labels` covers carry the same caps.
+        (
+            "65 Deployment selector entries",
+            deployment(&map_of(65), "{app = \"web\"}"),
+        ),
+        (
+            "4097-byte template label value",
+            deployment(
+                "{app = \"web\"}",
+                &format!("{{app = {:?}}}", "a".repeat(4097)),
+            ),
+        ),
+        ("65 nodeSelector entries", pod_node_selector(&map_of(65))),
+    ] {
+        let err = eval(&manifest).expect_err(&format!("{what} must fail evaluation"));
+        assert!(
+            err.contains("Check failed"),
+            "{what} must fail the schema check, got: {err}"
+        );
+    }
+}

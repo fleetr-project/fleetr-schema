@@ -415,9 +415,35 @@ const FIELD_CHECKS: [(&str, &str, &str); 5] = [
 /// `spec.template.labels`), mirrored below by iterating the map keys; the
 /// optional maps are guarded so an absent field or empty map passes, exactly
 /// as the server accepts them. (`all` is a KCL keyword, so the check counts
-/// the keys that fail instead.)
+/// the keys that fail instead.) The same maps also mirror `validate_labels`'
+/// caps: at most 64 entries (`MAX_MAP_ENTRIES`) and each value at most 4096
+/// bytes (`MAX_STRING_LEN`). KCL `len` counts Unicode code points, not UTF-8
+/// bytes, so the value check adds one per code point at or above U+0080,
+/// U+0800 and U+10000 (counted by deleting the lower range with
+/// `regex.replace`); that sum is the exact UTF-8 byte length, so a non-ASCII
+/// value is accepted exactly when the server accepts it.
 const DNS_LABEL_CHECK: &str = "regex.match(name, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")";
-const EXTRA_CHECKS: [(&str, &str); 19] = [
+/// Value byte-length cap for one label/selector map field (see above).
+macro_rules! label_value_cap {
+    ($map:literal, $guard:literal) => {
+        concat!(
+            "len([k for k in ",
+            $map,
+            " if len(",
+            $map,
+            "[k]) + len(regex.replace(",
+            $map,
+            "[k], \"[\\u0000-\\u007f]\", \"\")) + len(regex.replace(",
+            $map,
+            "[k], \"[\\u0000-\\u07ff]\", \"\")) + len(regex.replace(",
+            $map,
+            "[k], \"[\\u0000-\\uffff]\", \"\")) > 4096]) == 0",
+            $guard
+        )
+    };
+}
+
+const EXTRA_CHECKS: [(&str, &str); 29] = [
     ("ObjectMeta", DNS_LABEL_CHECK),
     ("OwnerRef", DNS_LABEL_CHECK),
     ("DependsOn", DNS_LABEL_CHECK),
@@ -458,6 +484,27 @@ const EXTRA_CHECKS: [(&str, &str); 19] = [
         "ServiceSpec",
         "len([k for k in selector if not regex.match(k, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")]) == 0",
     ),
+    // Entry-count and value byte-length caps on the same five maps,
+    // guarded where the field is optional (see above).
+    ("ObjectMeta", "len(labels) <= 64 if labels"),
+    (
+        "ObjectMeta",
+        label_value_cap!("labels", " if labels"),
+    ),
+    ("PodSpec", "len(nodeSelector) <= 64 if nodeSelector"),
+    (
+        "PodSpec",
+        label_value_cap!("nodeSelector", " if nodeSelector"),
+    ),
+    ("DeploymentSpec", "len(selector) <= 64"),
+    ("DeploymentSpec", label_value_cap!("selector", "")),
+    ("PodTemplate", "len(labels) <= 64 if labels"),
+    (
+        "PodTemplate",
+        label_value_cap!("labels", " if labels"),
+    ),
+    ("ServiceSpec", "len(selector) <= 64"),
+    ("ServiceSpec", label_value_cap!("selector", "")),
 ];
 
 /// Field types that replace the traced format. `Scope` and `Subject` have
