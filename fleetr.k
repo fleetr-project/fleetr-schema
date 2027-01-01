@@ -216,6 +216,24 @@ schema DeploymentSpec:
     check:
         len([k for k in selector if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0
 
+schema DeploymentRollbackStatus:
+    createRevision?: int
+    template?: PodTemplate
+    revision?: int
+    previousRevision?: int
+    previousTemplate?: PodTemplate
+    rolledBack?: bool
+    stateRevision?: int
+    breachTimesMs?: [int]
+    decided?: bool
+    actionEmitted?: bool
+
+    check:
+        createRevision >= 0 if createRevision
+        revision >= 0 if revision
+        previousRevision >= 0 if previousRevision
+        stateRevision >= 0 if stateRevision
+
 schema DeploymentStatus:
     replicas?: int
     readyReplicas?: int
@@ -223,6 +241,7 @@ schema DeploymentStatus:
     scaledToZeroSinceMs?: int
     awakeSinceMs?: int
     wakeReadySinceMs?: int
+    rollback?: DeploymentRollbackStatus
 
     check:
         replicas >= 0 if replicas

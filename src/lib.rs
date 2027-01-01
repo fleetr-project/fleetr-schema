@@ -10,12 +10,12 @@
 use fleetr_api::policy::{PolicyKind, Rule, Scope, Subject, Verb};
 use fleetr_api::types::{
     AccessMode, AnalysisSpec, Binding, BindingSpec, Condition, Container, ContainerStatus,
-    Deployment, DeploymentSpec, DeploymentStatus, Endpoint, Ingress, IngressRule, IngressSpec,
-    Kind, Node, NodeConditionsReport, NodeSpec, NodeStatus, ObjectMeta, Pod, PodPhase, PodSpec,
-    PodStatus, PodTemplate, Probe, Protocol, ReplicaSyncState, Resources, RestartPolicy, Role,
-    RoleSpec, RolloutSpec, ScaleToZero, Service, ServiceActivity, ServiceActivityReport,
-    ServicePort, ServiceSpec, ServiceStatus, Volume, VolumeClaim, VolumeClaimSpec,
-    VolumeReplicaStatus, VolumeSpec, VolumeStatus,
+    Deployment, DeploymentRollbackStatus, DeploymentSpec, DeploymentStatus, Endpoint, Ingress,
+    IngressRule, IngressSpec, Kind, Node, NodeConditionsReport, NodeSpec, NodeStatus, ObjectMeta,
+    Pod, PodPhase, PodSpec, PodStatus, PodTemplate, Probe, Protocol, ReplicaSyncState, Resources,
+    RestartPolicy, Role, RoleSpec, RolloutSpec, ScaleToZero, Service, ServiceActivity,
+    ServiceActivityReport, ServicePort, ServiceSpec, ServiceStatus, Volume, VolumeClaim,
+    VolumeClaimSpec, VolumeReplicaStatus, VolumeSpec, VolumeStatus,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_reflection::{
@@ -68,6 +68,10 @@ fn omittable_fields() -> BTreeMap<&'static str, BTreeSet<String>> {
         ("Deployment", omittable::<Deployment>()),
         ("DeploymentSpec", omittable::<DeploymentSpec>()),
         ("DeploymentStatus", omittable::<DeploymentStatus>()),
+        (
+            "DeploymentRollbackStatus",
+            omittable::<DeploymentRollbackStatus>(),
+        ),
         ("Node", omittable::<Node>()),
         ("NodeSpec", omittable::<NodeSpec>()),
         ("NodeStatus", omittable::<NodeStatus>()),
@@ -627,6 +631,27 @@ mod tests {
             BTreeSet::from(["analysis".to_string()])
         );
         assert_eq!(omittable::<AnalysisSpec>(), BTreeSet::new());
+        // status.rollback (fleetr-api#149) is optional, and every field of
+        // the rollback record itself defaults, so all of them are omittable.
+        assert!(omittable::<DeploymentStatus>().contains("rollback"));
+        assert_eq!(
+            omittable::<DeploymentRollbackStatus>(),
+            [
+                "createRevision",
+                "template",
+                "revision",
+                "previousRevision",
+                "previousTemplate",
+                "rolledBack",
+                "stateRevision",
+                "breachTimesMs",
+                "decided",
+                "actionEmitted",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+        );
         assert_eq!(
             omittable_from::<ScaleToZero>(scale_to_zero_sample()),
             BTreeSet::from(["wakeReplicas".to_string()])
@@ -736,6 +761,8 @@ mod tests {
             "schema DependsOn:\n    kind: Kind\n    name: str\n    condition: Condition\n\n    check:\n        regex.match(name, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")\n",
             "import regex\n",
             "schema Deployment:\n    kind: \"Deployment\" = \"Deployment\"\n    metadata: ObjectMeta\n    spec: DeploymentSpec\n    status?: DeploymentStatus\n",
+            "schema DeploymentRollbackStatus:\n    createRevision?: int\n    template?: PodTemplate\n    revision?: int\n    previousRevision?: int\n    previousTemplate?: PodTemplate\n    rolledBack?: bool\n    stateRevision?: int\n    breachTimesMs?: [int]\n    decided?: bool\n    actionEmitted?: bool\n",
+            "    rollback?: DeploymentRollbackStatus\n",
             "    replicas: int\n    selector: {str:str}\n",
             "    command?: [str]\n    env?: {str:str}\n",
             "    readiness?: Probe\n",
