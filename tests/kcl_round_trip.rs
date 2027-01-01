@@ -639,3 +639,90 @@ fn dns_label_names_mirrored() {
         );
     }
 }
+
+#[test]
+fn dns_label_keys_mirrored() {
+    use fleetr_api::types::is_dns_label;
+
+    // metadata.labels keys: the schema must agree with fleetr-api's
+    // `validate_labels` rule on every key here, in particular it must never
+    // reject a key the server accepts.
+    let node_with_labels = |labels: &str| {
+        format!(
+            "node = Node {{metadata = ObjectMeta {{name = \"n\", labels = {labels}}}, \
+             spec = NodeSpec {{capacity = Resources {{cpuMillis = 1, memoryBytes = 1}}}}}}"
+        )
+    };
+    let accepted = ["a", "a-b", &"a".repeat(63)];
+    let rejected = ["", "-a", "a-", "A", "a_b", "a.b", &"a".repeat(64)];
+    for key in accepted {
+        assert!(is_dns_label(key), "test bug: {key:?} must be a DNS label");
+        eval(&node_with_labels(&format!("{{{key:?} = \"v\"}}")))
+            .unwrap_or_else(|e| panic!("label key {key:?} must evaluate: {e}"));
+    }
+    for key in rejected {
+        assert!(!is_dns_label(key), "test bug: {key:?} is a DNS label");
+        let err = eval(&node_with_labels(&format!("{{{key:?} = \"v\"}}")))
+            .expect_err(&format!("label key {key:?} must fail evaluation"));
+        assert!(
+            err.contains("Check failed"),
+            "label key {key:?} must fail the schema check, got: {err}"
+        );
+    }
+    // Absent labels and an empty map are accepted, as the server accepts them.
+    eval(&patch(
+        NODE_MIN,
+        "ObjectMeta {name = \"n\"}",
+        "ObjectMeta {name = \"n\", labels = {}}",
+    ))
+    .expect("empty labels map must evaluate");
+    eval(NODE_MIN).expect("absent labels must evaluate");
+
+    // The other maps `validate_labels` covers carry the same check:
+    // Deployment/Service selector, template labels, and nodeSelector.
+    let deployment = |selector: &str, template_labels: &str| {
+        format!(
+            "deploy = Deployment {{metadata = ObjectMeta {{name = \"web\"}}, \
+             spec = DeploymentSpec {{replicas = 1, selector = {selector}, \
+             template = PodTemplate {{labels = {template_labels}, \
+             spec = PodSpec {{containers = [Container {{name = \"app\", image = \"i\"}}]}}}}}}}}"
+        )
+    };
+    eval(&deployment("{app = \"web\"}", "{app = \"web\"}"))
+        .expect("valid selector and template labels must evaluate");
+    let service = |selector: &str| {
+        format!(
+            "svc = Service {{metadata = ObjectMeta {{name = \"web\"}}, \
+             spec = ServiceSpec {{selector = {selector}, ports = [ServicePort {{name = \"http\", port = 80}}]}}}}"
+        )
+    };
+    eval(&service("{app = \"web\"}")).expect("valid Service selector must evaluate");
+    let pod_node_selector = |node_selector: &str| {
+        format!(
+            "pod = Pod {{metadata = ObjectMeta {{name = \"p\"}}, \
+             spec = PodSpec {{containers = [Container {{name = \"c\", image = \"i\"}}], \
+             nodeSelector = {node_selector}}}}}"
+        )
+    };
+    eval(&pod_node_selector("{zone = \"a\"}")).expect("valid nodeSelector must evaluate");
+    eval(&pod_node_selector("{}")).expect("empty nodeSelector must evaluate");
+
+    for (what, manifest) in [
+        (
+            "Deployment selector key",
+            deployment("{\"A\" = \"web\"}", "{app = \"web\"}"),
+        ),
+        (
+            "template labels key",
+            deployment("{app = \"web\"}", "{\"a_b\" = \"web\"}"),
+        ),
+        ("Service selector key", service("{\"-a\" = \"web\"}")),
+        ("nodeSelector key", pod_node_selector("{\"a.b\" = \"x\"}")),
+    ] {
+        let err = eval(&manifest).expect_err(&format!("invalid {what} must fail evaluation"));
+        assert!(
+            err.contains("Check failed"),
+            "invalid {what} must fail the schema check, got: {err}"
+        );
+    }
+}

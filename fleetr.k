@@ -37,6 +37,7 @@ schema ObjectMeta:
         resourceVersion >= 0 if resourceVersion
         createRevision >= 0 if createRevision
         regex.match(name, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+        len([k for k in labels if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0 if labels
 
 schema Resources:
     cpuMillis: int
@@ -162,6 +163,7 @@ schema PodSpec:
 
     check:
         len(containers) > 0
+        len([k for k in nodeSelector if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0 if nodeSelector
 
 type PodPhase = "Pending" | "Running" | "Succeeded" | "Failed"
 
@@ -188,6 +190,9 @@ schema PodTemplate:
     labels?: {str:str}
     spec: PodSpec
 
+    check:
+        len([k for k in labels if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0 if labels
+
 schema ScaleToZero:
     idleAfterSeconds: int
     wakeReplicas?: int
@@ -207,6 +212,9 @@ schema DeploymentSpec:
     template: PodTemplate
     scaleToZero?: ScaleToZero
     rollout?: RolloutSpec
+
+    check:
+        len([k for k in selector if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0
 
 schema DeploymentStatus:
     replicas?: int
@@ -248,6 +256,7 @@ schema ServiceSpec:
     check:
         len(selector) > 0
         len(ports) > 0
+        len([k for k in selector if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0
 
 schema Endpoint:
     pod: str
