@@ -843,7 +843,7 @@ mod tests {
     fn rbac_schema_shapes() {
         let k = generate();
         for want in [
-            "type Verb = \"get\" | \"list\" | \"watch\" | \"create\" | \"update\" | \"delete\" | \"status\" | \"bind\" | \"logs\" | \"plan\" | \"audit\" | \"metrics\"\n",
+            "type Verb = \"get\" | \"list\" | \"watch\" | \"create\" | \"update\" | \"delete\" | \"status\" | \"bind\" | \"logs\" | \"plan\" | \"audit\" | \"metrics\" | \"pod-csr\"\n",
             "type PolicyKind = \"Node\" | \"Pod\" | \"Deployment\" | \"Service\" | \"Ingress\" | \"Lease\" | \"Volume\" | \"VolumeClaim\" | \"Role\" | \"Binding\"\n",
             "schema ScopeNames:\n    names: [str]\n\n    check:\n        len(names) > 0\n",
             "type Scope = \"all\" | \"self\" | ScopeNames\n",

@@ -370,7 +370,7 @@ schema VolumeClaim:
     metadata: ObjectMeta
     spec: VolumeClaimSpec
 
-type Verb = "get" | "list" | "watch" | "create" | "update" | "delete" | "status" | "bind" | "logs" | "plan" | "audit" | "metrics"
+type Verb = "get" | "list" | "watch" | "create" | "update" | "delete" | "status" | "bind" | "logs" | "plan" | "audit" | "metrics" | "pod-csr"
 
 type PolicyKind = "Node" | "Pod" | "Deployment" | "Service" | "Ingress" | "Lease" | "Volume" | "VolumeClaim" | "Role" | "Binding"
 
