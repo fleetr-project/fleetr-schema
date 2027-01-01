@@ -405,10 +405,15 @@ const FIELD_CHECKS: [(&str, &str, &str); 5] = [
 /// Object and reference names must be DNS labels (`is_dns_label` in fleetr-api:
 /// 1-63 chars of `[a-z0-9-]`, starting and ending with an alphanumeric); the
 /// regex below is that rule verbatim, so it never rejects a name the server
-/// accepts. Label keys use the same rule server-side but are not mirrored
-/// here (fleetr-schema#37 scopes this to object and reference names).
+/// accepts. Label and selector keys use the same rule server-side
+/// (`validate_labels` in fleetr-api, called on `metadata.labels`,
+/// `spec.nodeSelector`, Deployment/Service `spec.selector`, and
+/// `spec.template.labels`), mirrored below by iterating the map keys; the
+/// optional maps are guarded so an absent field or empty map passes, exactly
+/// as the server accepts them. (`all` is a KCL keyword, so the check counts
+/// the keys that fail instead.)
 const DNS_LABEL_CHECK: &str = "regex.match(name, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")";
-const EXTRA_CHECKS: [(&str, &str); 14] = [
+const EXTRA_CHECKS: [(&str, &str); 19] = [
     ("ObjectMeta", DNS_LABEL_CHECK),
     ("OwnerRef", DNS_LABEL_CHECK),
     ("DependsOn", DNS_LABEL_CHECK),
@@ -427,6 +432,28 @@ const EXTRA_CHECKS: [(&str, &str); 14] = [
     ("BindingSpec", "len(roles) > 0"),
     ("BindingSpec", "len(subject) > 0"),
     ("BindingSpec", "\"*\" not in subject"),
+    // Label/selector keys are DNS labels (see above): one check per map
+    // field `validate_labels` covers, guarded where the field is optional.
+    (
+        "ObjectMeta",
+        "len([k for k in labels if not regex.match(k, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")]) == 0 if labels",
+    ),
+    (
+        "PodSpec",
+        "len([k for k in nodeSelector if not regex.match(k, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")]) == 0 if nodeSelector",
+    ),
+    (
+        "DeploymentSpec",
+        "len([k for k in selector if not regex.match(k, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")]) == 0",
+    ),
+    (
+        "PodTemplate",
+        "len([k for k in labels if not regex.match(k, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")]) == 0 if labels",
+    ),
+    (
+        "ServiceSpec",
+        "len([k for k in selector if not regex.match(k, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")]) == 0",
+    ),
 ];
 
 /// Field types that replace the traced format. `Scope` and `Subject` have
@@ -664,7 +691,7 @@ mod tests {
         for want in [
             "type Protocol = \"Tcp\" | \"Udp\"\n",
             "schema Service:\n    kind: \"Service\" = \"Service\"\n    metadata: ObjectMeta\n    spec: ServiceSpec\n    status?: ServiceStatus\n",
-            "schema ServiceSpec:\n    selector: {str:str}\n    ports: [ServicePort]\n\n    check:\n        len(selector) > 0\n        len(ports) > 0\n",
+            "schema ServiceSpec:\n    selector: {str:str}\n    ports: [ServicePort]\n\n    check:\n        len(selector) > 0\n        len(ports) > 0\n        len([k for k in selector if not regex.match(k, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")]) == 0\n",
             "schema ServiceStatus:\n    clusterIp?: str\n    endpoints?: [Endpoint]\n",
             "schema Endpoint:\n    pod: str\n    ip: str\n    node?: str\n",
         ] {
@@ -715,7 +742,7 @@ mod tests {
             "schema ProbeTcp:\n    port: int\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        1 <= port <= 65535\n        periodMs >= 0 if periodMs\n        timeoutMs >= 0 if timeoutMs\n        successThreshold >= 0 if successThreshold\n        failureThreshold >= 0 if failureThreshold\n",
             "schema ProbeHttp:\n    path: str\n    port: int\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        1 <= port <= 65535\n        periodMs >= 0 if periodMs\n        timeoutMs >= 0 if timeoutMs\n        successThreshold >= 0 if successThreshold\n        failureThreshold >= 0 if failureThreshold\n        path.startswith(\"/\")\n",
             "schema ProbeExec:\n    command: [str]\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        periodMs >= 0 if periodMs\n        timeoutMs >= 0 if timeoutMs\n        successThreshold >= 0 if successThreshold\n        failureThreshold >= 0 if failureThreshold\n        len(command) > 0\n",
-            "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n    volumeClaims?: [str]\n    hostNetwork?: bool\n    restartPolicy?: RestartPolicy\n\n    check:\n        len(containers) > 0\n",
+            "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n    volumeClaims?: [str]\n    hostNetwork?: bool\n    restartPolicy?: RestartPolicy\n\n    check:\n        len(containers) > 0\n        len([k for k in nodeSelector if not regex.match(k, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")]) == 0 if nodeSelector\n",
             "type RestartPolicy = \"Always\" | \"OnFailure\" | \"Never\"\n",
             "    tcp?: ProbeTcp\n    http?: ProbeHttp\n    exec?: ProbeExec\n",
             "schema ContainerStatus:\n    name: str\n    restartCount?: int\n\n    check:\n        restartCount >= 0 if restartCount\n",
