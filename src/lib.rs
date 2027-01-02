@@ -393,13 +393,47 @@ fn ident(name: &str) -> String {
     }
 }
 
-/// Per-field range checks that replace the generic mapping: fleetr-api rejects port 0.
-const FIELD_CHECKS: [(&str, &str, &str); 5] = [
+/// Per-field range checks that replace the generic mapping, mirroring
+/// fleetr-api `src/types.rs` validation verbatim: port 0 is rejected, and
+/// the numeric caps are `MAX_CPU_MILLIS` (1_000_000) and `MAX_BYTES`
+/// (1 << 50) on `Resources` (a container's `resources` and a Node's
+/// `spec.capacity` share the schema) and on `Volume`/`VolumeClaim`
+/// `spec.sizeBytes` (0 is also rejected there, as `Empty`),
+/// `MIN_IDLE_AFTER_SECONDS`..=`MAX_IDLE_AFTER_SECONDS` (5..=86_400) on
+/// `ScaleToZero.idleAfterSeconds`, and on every probe variant
+/// `MAX_PROBE_PERIOD_MS` / `MAX_PROBE_TIMEOUT_MS` (86_400_000) and
+/// `MAX_PROBE_THRESHOLD` (1_000), each at least 1 when present
+/// (`validate_probe_field`). The status-only caps (`MAX_ENDPOINTS`,
+/// `MAX_ACTIVITY_SERVICES`, `MAX_VOLUME_STATUS_REPLICAS`,
+/// `MAX_ROLLBACK_BREACH_TIMES`) are not mirrored: manifests do not write
+/// status.
+const FIELD_CHECKS: [(&str, &str, &str); 22] = [
     ("ProbeTcp", "port", "1 <= {} <= 65535"),
     ("ProbeHttp", "port", "1 <= {} <= 65535"),
     ("ServicePort", "port", "1 <= {} <= 65535"),
     ("ServicePort", "targetPort", "1 <= {} <= 65535"),
     ("IngressRule", "backendPort", "1 <= {} <= 65535"),
+    ("Resources", "cpuMillis", "0 <= {} <= 1000000"),
+    ("Resources", "memoryBytes", "0 <= {} <= 1125899906842624"),
+    ("VolumeSpec", "sizeBytes", "1 <= {} <= 1125899906842624"),
+    (
+        "VolumeClaimSpec",
+        "sizeBytes",
+        "1 <= {} <= 1125899906842624",
+    ),
+    ("ScaleToZero", "idleAfterSeconds", "5 <= {} <= 86400"),
+    ("ProbeTcp", "periodMs", "1 <= {} <= 86400000"),
+    ("ProbeTcp", "timeoutMs", "1 <= {} <= 86400000"),
+    ("ProbeTcp", "successThreshold", "1 <= {} <= 1000"),
+    ("ProbeTcp", "failureThreshold", "1 <= {} <= 1000"),
+    ("ProbeHttp", "periodMs", "1 <= {} <= 86400000"),
+    ("ProbeHttp", "timeoutMs", "1 <= {} <= 86400000"),
+    ("ProbeHttp", "successThreshold", "1 <= {} <= 1000"),
+    ("ProbeHttp", "failureThreshold", "1 <= {} <= 1000"),
+    ("ProbeExec", "periodMs", "1 <= {} <= 86400000"),
+    ("ProbeExec", "timeoutMs", "1 <= {} <= 86400000"),
+    ("ProbeExec", "successThreshold", "1 <= {} <= 1000"),
+    ("ProbeExec", "failureThreshold", "1 <= {} <= 1000"),
 ];
 
 /// Extra checks that fleetr-api validation enforces and no field type expresses.
@@ -583,8 +617,14 @@ fn render_struct(
         writeln!(out, "    {id}{}: {ty}", if opt { "?" } else { "" }).unwrap();
         if let Some(r) = range {
             let c = r.replace("{}", &id);
-            // An unset optional attribute is Undefined, not None: guard on truthiness.
-            checks.push(if opt { format!("{c} if {id}") } else { c });
+            // An unset optional attribute is Undefined, not None. Guard on
+            // Undefined, not truthiness: a present 0 must still be checked
+            // (the server rejects e.g. `periodMs = 0` and port 0).
+            checks.push(if opt {
+                format!("{c} if {id} is not Undefined")
+            } else {
+                c
+            });
         }
     }
     checks.extend(
@@ -793,9 +833,12 @@ mod tests {
         // ServicePort fields are serde-default, so the schema marks them
         // optional; the range check still rejects an out-of-range port.
         assert!(k.contains("schema ServicePort:\n"), "{k}");
-        assert!(k.contains("1 <= port <= 65535 if port\n"), "{k}");
         assert!(
-            k.contains("1 <= targetPort <= 65535 if targetPort\n"),
+            k.contains("1 <= port <= 65535 if port is not Undefined\n"),
+            "{k}"
+        );
+        assert!(
+            k.contains("1 <= targetPort <= 65535 if targetPort is not Undefined\n"),
             "{k}"
         );
     }
@@ -813,7 +856,7 @@ mod tests {
         // backendPort is serde-default, so the schema marks it optional;
         // the range check still rejects port 0 when it is set.
         assert!(
-            k.contains("1 <= backendPort <= 65535 if backendPort\n"),
+            k.contains("1 <= backendPort <= 65535 if backendPort is not Undefined\n"),
             "{k}"
         );
         assert!(k.contains("path.startswith(\"/\") if path\n"), "{k}");
@@ -824,7 +867,7 @@ mod tests {
         let k = generate();
         for want in [
             "type Kind = \"Node\" | \"Pod\" | \"Deployment\" | \"Service\" | \"Ingress\" | \"Lease\" | \"Volume\" | \"VolumeClaim\" | \"Role\" | \"Binding\"\n",
-            "schema ScaleToZero:\n    idleAfterSeconds: int\n    wakeReplicas?: int\n",
+            "schema ScaleToZero:\n    idleAfterSeconds: int\n    wakeReplicas?: int\n\n    check:\n        5 <= idleAfterSeconds <= 86400\n",
             "    scaleToZero?: ScaleToZero\n",
             "schema DependsOn:\n    kind: Kind\n    name: str\n    condition: Condition\n\n    check:\n        regex.match(name, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")\n",
             "import regex\n",
@@ -834,20 +877,20 @@ mod tests {
             "    replicas: int\n    selector: {str:str}\n",
             "    command?: [str]\n    env?: {str:str}\n",
             "    readiness?: Probe\n",
-            "schema ProbeTcp:\n    port: int\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        1 <= port <= 65535\n        periodMs >= 0 if periodMs\n        timeoutMs >= 0 if timeoutMs\n        successThreshold >= 0 if successThreshold\n        failureThreshold >= 0 if failureThreshold\n",
-            "schema ProbeHttp:\n    path: str\n    port: int\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        1 <= port <= 65535\n        periodMs >= 0 if periodMs\n        timeoutMs >= 0 if timeoutMs\n        successThreshold >= 0 if successThreshold\n        failureThreshold >= 0 if failureThreshold\n        path.startswith(\"/\")\n",
-            "schema ProbeExec:\n    command: [str]\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        periodMs >= 0 if periodMs\n        timeoutMs >= 0 if timeoutMs\n        successThreshold >= 0 if successThreshold\n        failureThreshold >= 0 if failureThreshold\n        len(command) > 0\n",
+            "schema ProbeTcp:\n    port: int\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        1 <= port <= 65535\n        1 <= periodMs <= 86400000 if periodMs is not Undefined\n        1 <= timeoutMs <= 86400000 if timeoutMs is not Undefined\n        1 <= successThreshold <= 1000 if successThreshold is not Undefined\n        1 <= failureThreshold <= 1000 if failureThreshold is not Undefined\n",
+            "schema ProbeHttp:\n    path: str\n    port: int\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        1 <= port <= 65535\n        1 <= periodMs <= 86400000 if periodMs is not Undefined\n        1 <= timeoutMs <= 86400000 if timeoutMs is not Undefined\n        1 <= successThreshold <= 1000 if successThreshold is not Undefined\n        1 <= failureThreshold <= 1000 if failureThreshold is not Undefined\n        path.startswith(\"/\")\n",
+            "schema ProbeExec:\n    command: [str]\n    periodMs?: int\n    timeoutMs?: int\n    successThreshold?: int\n    failureThreshold?: int\n\n    check:\n        1 <= periodMs <= 86400000 if periodMs is not Undefined\n        1 <= timeoutMs <= 86400000 if timeoutMs is not Undefined\n        1 <= successThreshold <= 1000 if successThreshold is not Undefined\n        1 <= failureThreshold <= 1000 if failureThreshold is not Undefined\n        len(command) > 0\n",
             "schema PodSpec:\n    containers: [Container]\n    nodeName?: str\n    nodeSelector?: {str:str}\n    volumeClaims?: [str]\n    hostNetwork?: bool\n    restartPolicy?: RestartPolicy\n\n    check:\n        len(containers) > 0\n        len([k for k in nodeSelector if not regex.match(k, \"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$\")]) == 0 if nodeSelector\n",
             "type RestartPolicy = \"Always\" | \"OnFailure\" | \"Never\"\n",
             "    tcp?: ProbeTcp\n    http?: ProbeHttp\n    exec?: ProbeExec\n",
-            "schema ContainerStatus:\n    name: str\n    restartCount?: int\n\n    check:\n        restartCount >= 0 if restartCount\n",
+            "schema ContainerStatus:\n    name: str\n    restartCount?: int\n\n    check:\n        restartCount >= 0 if restartCount is not Undefined\n",
             "schema NodeStatus:\n    ready?: bool\n    logAddress?: str\n    podCidr?: str\n    address?: str\n    serviceActivity?: ServiceActivityReport\n",
             "schema ServiceActivityReport:\n    reportedAtMs?: int\n    services?: {str:ServiceActivity}\n",
             "schema ServiceActivity:\n    lastConnectionMs?: int\n    observedSinceMs?: int\n",
             "schema PodStatus:\n    phase?: PodPhase\n    ready?: bool\n    containerStatuses?: [ContainerStatus]\n    podIp?: str\n",
-            "        cpuMillis >= 0\n",
+            "        0 <= cpuMillis <= 1000000\n        0 <= memoryBytes <= 1125899906842624\n",
             "schema ObjectMeta:\n    name: str\n    labels?: {str:str}\n    resourceVersion?: int\n    createRevision?: int\n    uid?: str\n    dependsOn?: [DependsOn]\n    owner?: OwnerRef\n",
-            "        resourceVersion >= 0 if resourceVersion\n        createRevision >= 0 if createRevision\n",
+            "        resourceVersion >= 0 if resourceVersion is not Undefined\n        createRevision >= 0 if createRevision is not Undefined\n",
         ] {
             assert!(k.contains(want), "missing {want:?} in:\n{k}");
         }

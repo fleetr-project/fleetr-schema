@@ -939,3 +939,128 @@ fn list_and_replica_caps_mirrored() {
         );
     }
 }
+
+#[test]
+fn numeric_caps_mirrored() {
+    // fleetr-api caps numeric magnitudes in `src/types.rs` validation
+    // (MAX_CPU_MILLIS, MAX_BYTES, MIN/MAX_IDLE_AFTER_SECONDS,
+    // MAX_PROBE_PERIOD_MS, MAX_PROBE_TIMEOUT_MS, MAX_PROBE_THRESHOLD);
+    // the schema must accept exactly at each bound and reject one past
+    // it (and below each minimum), so a wrong bound in either direction
+    // fails. A present 0 on an optional probe field is below the
+    // minimum and must fail too, not slip past the Undefined guard.
+    const MAX_BYTES: u64 = 1 << 50;
+    let node_capacity = |cpu: u64, mem: u64| {
+        format!(
+            "node = Node {{metadata = ObjectMeta {{name = \"n\"}}, \
+             spec = NodeSpec {{capacity = Resources {{cpuMillis = {cpu}, memoryBytes = {mem}}}}}}}"
+        )
+    };
+    let pod_resources = |cpu: u64, mem: u64| {
+        format!(
+            "pod = Pod {{metadata = ObjectMeta {{name = \"p\"}}, \
+             spec = PodSpec {{containers = [Container {{name = \"c\", image = \"i\", \
+             resources = Resources {{cpuMillis = {cpu}, memoryBytes = {mem}}}}}]}}}}"
+        )
+    };
+    let volume = |size: u64| {
+        format!(
+            "vol = Volume {{metadata = ObjectMeta {{name = \"v\"}}, \
+             spec = VolumeSpec {{sizeBytes = {size}, accessMode = \"ReadWriteOnce\"}}}}"
+        )
+    };
+    let claim = |size: u64| {
+        format!(
+            "claim = VolumeClaim {{metadata = ObjectMeta {{name = \"c\"}}, \
+             spec = VolumeClaimSpec {{sizeBytes = {size}, accessMode = \"ReadWriteOnce\"}}}}"
+        )
+    };
+    let deployment_idle = |idle: i64| {
+        format!(
+            "deploy = Deployment {{metadata = ObjectMeta {{name = \"web\"}}, \
+             spec = DeploymentSpec {{replicas = 1, selector = {{app = \"web\"}}, \
+             scaleToZero = ScaleToZero {{idleAfterSeconds = {idle}}}, \
+             template = PodTemplate {{labels = {{app = \"web\"}}, \
+             spec = PodSpec {{containers = [Container {{name = \"c\", image = \"i\"}}]}}}}}}}}"
+        )
+    };
+    // One manifest per probe variant, with the named timing field set.
+    let probe = |variant: &str, field: &str, value: u64| {
+        let body = match variant {
+            "tcp" => format!("ProbeTcp {{port = 80, {field} = {value}}}"),
+            "http" => format!("ProbeHttp {{path = \"/\", port = 80, {field} = {value}}}"),
+            _ => format!("ProbeExec {{command = [\"true\"], {field} = {value}}}"),
+        };
+        format!(
+            "pod = Pod {{metadata = ObjectMeta {{name = \"p\"}}, \
+             spec = PodSpec {{containers = [Container {{name = \"c\", image = \"i\", \
+             readiness = Probe {{{variant} = {body}}}}}]}}}}"
+        )
+    };
+    let mut ok: Vec<(String, String)> = vec![
+        ("1000000 cpuMillis".into(), node_capacity(1_000_000, 1)),
+        ("MAX_BYTES memoryBytes".into(), node_capacity(1, MAX_BYTES)),
+        ("0 cpuMillis/memoryBytes".into(), node_capacity(0, 0)),
+        (
+            "container resources at cap".into(),
+            pod_resources(1_000_000, MAX_BYTES),
+        ),
+        ("MAX_BYTES volume sizeBytes".into(), volume(MAX_BYTES)),
+        ("1 volume sizeBytes".into(), volume(1)),
+        ("MAX_BYTES claim sizeBytes".into(), claim(MAX_BYTES)),
+        ("86400 idleAfterSeconds".into(), deployment_idle(86_400)),
+        ("5 idleAfterSeconds".into(), deployment_idle(5)),
+    ];
+    let mut bad: Vec<(String, String)> = vec![
+        ("1000001 cpuMillis".into(), node_capacity(1_000_001, 1)),
+        (
+            "MAX_BYTES+1 memoryBytes".into(),
+            node_capacity(1, MAX_BYTES + 1),
+        ),
+        (
+            "container cpuMillis over cap".into(),
+            pod_resources(1_000_001, 1),
+        ),
+        (
+            "container memoryBytes over cap".into(),
+            pod_resources(1, MAX_BYTES + 1),
+        ),
+        ("MAX_BYTES+1 volume sizeBytes".into(), volume(MAX_BYTES + 1)),
+        ("0 volume sizeBytes".into(), volume(0)),
+        ("MAX_BYTES+1 claim sizeBytes".into(), claim(MAX_BYTES + 1)),
+        ("0 claim sizeBytes".into(), claim(0)),
+        ("86401 idleAfterSeconds".into(), deployment_idle(86_401)),
+        ("4 idleAfterSeconds".into(), deployment_idle(4)),
+        ("0 idleAfterSeconds".into(), deployment_idle(0)),
+        ("-1 idleAfterSeconds".into(), deployment_idle(-1)),
+    ];
+    for variant in ["tcp", "http", "exec"] {
+        for (field, cap) in [
+            ("periodMs", 86_400_000u64),
+            ("timeoutMs", 86_400_000),
+            ("successThreshold", 1_000),
+            ("failureThreshold", 1_000),
+        ] {
+            ok.push((
+                format!("{variant} {field} at cap"),
+                probe(variant, field, cap),
+            ));
+            ok.push((format!("{variant} {field} = 1"), probe(variant, field, 1)));
+            bad.push((
+                format!("{variant} {field} over cap"),
+                probe(variant, field, cap + 1),
+            ));
+            bad.push((format!("{variant} {field} = 0"), probe(variant, field, 0)));
+        }
+    }
+    for (what, manifest) in &ok {
+        eval(manifest).unwrap_or_else(|e| panic!("{what} must evaluate: {e}"));
+    }
+    for (what, manifest) in &bad {
+        let err = eval(manifest).expect_err(&format!("{what} must fail evaluation"));
+        assert!(
+            err.contains("Check failed"),
+            "{what} must fail the schema check, got: {err}"
+        );
+    }
+}
