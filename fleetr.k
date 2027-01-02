@@ -34,8 +34,8 @@ schema ObjectMeta:
     owner?: OwnerRef
 
     check:
-        resourceVersion >= 0 if resourceVersion
-        createRevision >= 0 if createRevision
+        resourceVersion >= 0 if resourceVersion is not Undefined
+        createRevision >= 0 if createRevision is not Undefined
         regex.match(name, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
         len([k for k in labels if not regex.match(k, "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]) == 0 if labels
         len(labels) <= 64 if labels
@@ -47,8 +47,8 @@ schema Resources:
     memoryBytes: int
 
     check:
-        cpuMillis >= 0
-        memoryBytes >= 0
+        0 <= cpuMillis <= 1000000
+        0 <= memoryBytes <= 1125899906842624
 
 schema NodeSpec:
     capacity: Resources
@@ -59,15 +59,15 @@ schema ServiceActivity:
     observedSinceMs?: int
 
     check:
-        lastConnectionMs >= 0 if lastConnectionMs
-        observedSinceMs >= 0 if observedSinceMs
+        lastConnectionMs >= 0 if lastConnectionMs is not Undefined
+        observedSinceMs >= 0 if observedSinceMs is not Undefined
 
 schema ServiceActivityReport:
     reportedAtMs?: int
     services?: {str:ServiceActivity}
 
     check:
-        reportedAtMs >= 0 if reportedAtMs
+        reportedAtMs >= 0 if reportedAtMs is not Undefined
 
 schema NodeConditionsReport:
     reportedAtMs?: int
@@ -75,9 +75,9 @@ schema NodeConditionsReport:
     memoryPressureSinceMs?: int
 
     check:
-        reportedAtMs >= 0 if reportedAtMs
-        diskErrorSinceMs >= 0 if diskErrorSinceMs
-        memoryPressureSinceMs >= 0 if memoryPressureSinceMs
+        reportedAtMs >= 0 if reportedAtMs is not Undefined
+        diskErrorSinceMs >= 0 if diskErrorSinceMs is not Undefined
+        memoryPressureSinceMs >= 0 if memoryPressureSinceMs is not Undefined
 
 schema NodeStatus:
     ready?: bool
@@ -102,10 +102,10 @@ schema ProbeTcp:
 
     check:
         1 <= port <= 65535
-        periodMs >= 0 if periodMs
-        timeoutMs >= 0 if timeoutMs
-        successThreshold >= 0 if successThreshold
-        failureThreshold >= 0 if failureThreshold
+        1 <= periodMs <= 86400000 if periodMs is not Undefined
+        1 <= timeoutMs <= 86400000 if timeoutMs is not Undefined
+        1 <= successThreshold <= 1000 if successThreshold is not Undefined
+        1 <= failureThreshold <= 1000 if failureThreshold is not Undefined
 
 schema ProbeHttp:
     path: str
@@ -117,10 +117,10 @@ schema ProbeHttp:
 
     check:
         1 <= port <= 65535
-        periodMs >= 0 if periodMs
-        timeoutMs >= 0 if timeoutMs
-        successThreshold >= 0 if successThreshold
-        failureThreshold >= 0 if failureThreshold
+        1 <= periodMs <= 86400000 if periodMs is not Undefined
+        1 <= timeoutMs <= 86400000 if timeoutMs is not Undefined
+        1 <= successThreshold <= 1000 if successThreshold is not Undefined
+        1 <= failureThreshold <= 1000 if failureThreshold is not Undefined
         path.startswith("/")
 
 schema ProbeExec:
@@ -131,10 +131,10 @@ schema ProbeExec:
     failureThreshold?: int
 
     check:
-        periodMs >= 0 if periodMs
-        timeoutMs >= 0 if timeoutMs
-        successThreshold >= 0 if successThreshold
-        failureThreshold >= 0 if failureThreshold
+        1 <= periodMs <= 86400000 if periodMs is not Undefined
+        1 <= timeoutMs <= 86400000 if timeoutMs is not Undefined
+        1 <= successThreshold <= 1000 if successThreshold is not Undefined
+        1 <= failureThreshold <= 1000 if failureThreshold is not Undefined
         len(command) > 0
         len(command) <= 256
 
@@ -183,7 +183,7 @@ schema ContainerStatus:
     restartCount?: int
 
     check:
-        restartCount >= 0 if restartCount
+        restartCount >= 0 if restartCount is not Undefined
 
 schema PodStatus:
     phase?: PodPhase
@@ -209,6 +209,9 @@ schema PodTemplate:
 schema ScaleToZero:
     idleAfterSeconds: int
     wakeReplicas?: int
+
+    check:
+        5 <= idleAfterSeconds <= 86400
 
 schema AnalysisSpec:
     indicator: str
@@ -245,10 +248,10 @@ schema DeploymentRollbackStatus:
     actionEmitted?: bool
 
     check:
-        createRevision >= 0 if createRevision
-        revision >= 0 if revision
-        previousRevision >= 0 if previousRevision
-        stateRevision >= 0 if stateRevision
+        createRevision >= 0 if createRevision is not Undefined
+        revision >= 0 if revision is not Undefined
+        previousRevision >= 0 if previousRevision is not Undefined
+        stateRevision >= 0 if stateRevision is not Undefined
 
 schema DeploymentStatus:
     replicas?: int
@@ -260,11 +263,11 @@ schema DeploymentStatus:
     rollback?: DeploymentRollbackStatus
 
     check:
-        replicas >= 0 if replicas
-        readyReplicas >= 0 if readyReplicas
-        scaledToZeroSinceMs >= 0 if scaledToZeroSinceMs
-        awakeSinceMs >= 0 if awakeSinceMs
-        wakeReadySinceMs >= 0 if wakeReadySinceMs
+        replicas >= 0 if replicas is not Undefined
+        readyReplicas >= 0 if readyReplicas is not Undefined
+        scaledToZeroSinceMs >= 0 if scaledToZeroSinceMs is not Undefined
+        awakeSinceMs >= 0 if awakeSinceMs is not Undefined
+        wakeReadySinceMs >= 0 if wakeReadySinceMs is not Undefined
 
 schema Deployment:
     kind: "Deployment" = "Deployment"
@@ -281,8 +284,8 @@ schema ServicePort:
     $protocol?: Protocol
 
     check:
-        1 <= port <= 65535 if port
-        1 <= targetPort <= 65535 if targetPort
+        1 <= port <= 65535 if port is not Undefined
+        1 <= targetPort <= 65535 if targetPort is not Undefined
 
 schema ServiceSpec:
     selector: {str:str}
@@ -318,7 +321,7 @@ schema IngressRule:
     backendPort?: int
 
     check:
-        1 <= backendPort <= 65535 if backendPort
+        1 <= backendPort <= 65535 if backendPort is not Undefined
         path.startswith("/") if path
 
 schema IngressSpec:
@@ -342,8 +345,8 @@ schema VolumeSpec:
     nodes?: [str]
 
     check:
-        sizeBytes >= 0
-        replicas >= 0 if replicas
+        1 <= sizeBytes <= 1125899906842624
+        replicas >= 0 if replicas is not Undefined
 
 type ReplicaSyncState = "CatchingUp" | "InSync" | "Diverged"
 
@@ -354,8 +357,8 @@ schema VolumeReplicaStatus:
     corruptExtents?: int
 
     check:
-        generation >= 0 if generation
-        corruptExtents >= 0 if corruptExtents
+        generation >= 0 if generation is not Undefined
+        corruptExtents >= 0 if corruptExtents is not Undefined
 
 schema VolumeStatus:
     ready?: bool
@@ -373,7 +376,7 @@ schema VolumeClaimSpec:
     volumeName?: str
 
     check:
-        sizeBytes >= 0
+        1 <= sizeBytes <= 1125899906842624
 
 schema VolumeClaim:
     kind: "VolumeClaim" = "VolumeClaim"
